@@ -98,12 +98,20 @@ test('Duel: challenge, tap, win the day’s +5', async ({ page }) => {
   const tap = page.getByTestId('tap')
   await expect(tap).toBeVisible({ timeout: 8_000 })
   const box = (await tap.boundingBox())!
-  for (let i = 0; i < 90; i++) {
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2]
+  // Still mashing as the result comes up: those taps mustn't dismiss it.
+  const overrun = page.evaluate(async () => {
+    while (!document.querySelector('[data-testid=duel-result]')) await new Promise((r) => requestAnimationFrame(r))
+    const back = [...document.querySelectorAll<HTMLButtonElement>('[role=dialog] button')].find((b) => b.textContent === 'Back to the rope')!
+    for (let i = 0; i < 3; i++) back.click()
+  })
+  await page.mouse.move(x, y)
+  while (await tap.isVisible()) {
     await page.mouse.down()
     await page.mouse.up()
     await page.waitForTimeout(60)
   }
+  await overrun
   await expect(page.getByTestId('duel-result')).toHaveText('You win! +5 misses', { timeout: 20_000 })
   await page.getByRole('button', { name: 'Back to the rope' }).click()
   await expect(page.getByTestId('score-Aleem')).toHaveText('5')

@@ -1,6 +1,8 @@
 // The rules of the game. The database (supabase/migrations) is the referee in live play;
 // these mirror it exactly for the demo and for the screen's countdowns. Change both together.
 
+import type { SoloGame } from './solo'
+
 export type Player = 'Aleem' | 'Nurul'
 export const PLAYERS: readonly Player[] = ['Aleem', 'Nurul']
 export const partnerOf = (p: Player): Player => (p === 'Aleem' ? 'Nurul' : 'Aleem')
@@ -8,7 +10,7 @@ export const partnerOf = (p: Player): Player => (p === 'Aleem' ? 'Nurul' : 'Alee
 export interface MissEvent {
   id: number
   player: Player
-  kind: 'miss' | 'same_brain' | 'prove_it' | 'duel' | 'hands' | 'tot' | 'rally' | 'hth' | 'agak' | 'cannot' | 'doodle' | 'draw' | 'sync'
+  kind: 'miss' | 'same_brain' | 'prove_it' | 'duel' | 'hands' | 'tot' | 'rally' | 'hth' | 'agak' | 'cannot' | 'doodle' | 'draw' | 'sync' | 'ttl' | 'story' | 'daily' | 'solo' | 'solo_win' | 'comeback'
   charge: number | null
   rally_length: number | null
   rally_bonus: number
@@ -17,6 +19,8 @@ export interface MissEvent {
   created_at: string
   /** Why I miss you (1-10, see REASONS); only on misses. */
   reason?: number | null
+  /** Which game a 'daily' or 'solo' point came from. */
+  note?: string | null
 }
 export interface HeartState { hearts: number; next_at: string | null }
 export interface Status { me: Player; now: string; week_start: string; hearts: Record<Player, HeartState> }
@@ -51,6 +55,16 @@ export interface WeekTotal {
   sync: number
   /** Fewest strokes either of you took over a golf round that week (0 = none). */
   best_golf: number
+  /** Misses from Two Truths & a Lie and Our Story (both of you). */
+  ttl: number
+  story: number
+  /** Tallest Toast Tower that week. */
+  best_tower: number
+  /** Points each of you earned alone, and won back with Comeback missu. */
+  aleem_solo: number
+  nurul_solo: number
+  aleem_comeback: number
+  nurul_comeback: number
 }
 
 /** This or That: the partner's answer is hidden (only `answered`) until you have both answered. */
@@ -84,6 +98,24 @@ export interface DoodleEntry { drawn?: boolean; prompt?: string; strokes?: { c: 
 export interface DoodleDay { day: string; revealed: boolean; Aleem: DoodleEntry | null; Nurul: DoodleEntry | null }
 export interface DoodleStatus { now: string; day: string; today: DoodleDay }
 
+/** Two Truths & a Lie: theirs is `written` only until yours is in; the lie shows once you've both guessed. */
+export interface TtlEntry { written?: boolean; statements?: string[]; lie?: number; guess?: number | null; guessed?: boolean }
+export interface TtlDay { day: string; revealed: boolean; Aleem: TtlEntry | null; Nurul: TtlEntry | null }
+export interface TtlStatus { now: string; day: string; today: TtlDay }
+/** Our Story, as kept in the album. */
+export interface StoryRecord { id: number; seed: number; day: string; lines: { n: number; player: Player; line: string | null }[] }
+
+/** A solo game today. Theirs only says `played` until you've finished your own go. */
+export interface SoloEntry { finished?: boolean; played?: boolean; score?: number | null; points?: number | null; tries?: number }
+export interface SoloRow { game: SoloGame; Aleem: SoloEntry | null; Nurul: SoloEntry | null }
+export interface SoloStatus { now: string; day: string; games: SoloRow[] }
+export interface SoloStart { game: SoloGame; seed: number; started_at: string }
+
+/** Comeback missu. `behind` is 0 when you're level or ahead. */
+export interface ComebackEntry { finished: boolean; tries: number; gap: number; grip: number | null; points: number | null; second_wind: boolean | null }
+export interface ComebackStatus { now: string; day: string; behind: number; up_to: number; last_day: boolean; mine: ComebackEntry | null }
+export interface ComebackStart { started_at: string; behind: number; up_to: number; seed: number }
+
 export interface ReasonCount { player: Player; reason: number; n: number }
 
 /** One player's Prove It for a day. The partner's claim is hidden (only `finished`) until the reveal. */
@@ -97,8 +129,11 @@ export interface ProveStart { level: number; target: number; started_at: string 
  * kopi: the same orders for 60 s, most drinks right wins. sps: best of 5, scored from the throws.
  * cannot: together, describe words without the banned ones. golf: 3 holes, fewest strokes.
  * chope: Chope Wars, turn by turn. draw: together, draw and guess. sync: together, tap the rhythm.
+ * pairs: Pair Up, a memory race. quick: Quick Draw, reflexes. tower: Toast Tower, stacking.
+ * story: together, Our Story, line by line.
  */
 export type VsGame = 'tug' | 'pour' | 'quiz' | 'chapteh' | 'mrt' | 'kopi' | 'sps' | 'cannot' | 'golf' | 'chope' | 'draw' | 'sync'
+  | 'pairs' | 'quick' | 'tower' | 'story'
 export interface Duel {
   id: number
   game: VsGame
@@ -116,11 +151,11 @@ export interface Duel {
 export const DUEL_COUNTDOWN_MS = 4_000
 export const VS_LENGTH_MS: Record<VsGame, number> = {
   tug: 15_000, pour: 180_000, quiz: 110_000, chapteh: 300_000, mrt: 110_000, kopi: 60_000, sps: 120_000, cannot: 90_000,
-  golf: 180_000, chope: 300_000, draw: 90_000, sync: 30_000,
+  golf: 180_000, chope: 300_000, draw: 90_000, sync: 30_000, pairs: 90_000, quick: 40_000, tower: 60_000, story: 120_000,
 }
 export const isQuizGame = (g: VsGame) => g === 'quiz' || g === 'mrt'
 /** Together games: nobody wins; both of you earn what you both agree on. */
-export const isTogether = (g: VsGame) => g === 'chapteh' || g === 'cannot' || g === 'draw' || g === 'sync'
+export const isTogether = (g: VsGame) => g === 'chapteh' || g === 'cannot' || g === 'draw' || g === 'sync' || g === 'story'
 export const DUEL_POINTS = 5
 export const SOLVED_BASE = 1_000_000
 /** Mirrors the database: how a finished VS game is scored. */
@@ -133,6 +168,10 @@ export function vsScore(game: VsGame, value: number, solved: boolean, elapsedMs:
   if (game === 'golf') return Math.min(37, Math.max(0, value))
   if (game === 'chope') return Math.min(200, Math.max(0, value))
   if (game === 'sync') return Math.min(24, Math.max(0, value))
+  if (game === 'pairs') return Math.min(600, Math.max(0, value))
+  if (game === 'quick') return Math.min(2_000, Math.max(0, value))
+  if (game === 'tower') return Math.min(200, Math.max(0, value))
+  if (game === 'story') return 0
   if (game === 'sps') return Math.min(9, Math.max(0, value))
   return solved ? SOLVED_BASE - Math.min(SOLVED_BASE - 1, Math.floor(elapsedMs)) : Math.min(20, Math.max(0, value))
 }
@@ -148,6 +187,10 @@ export function describeVsScore(game: VsGame, score: number | null) {
   if (game === 'golf') return `${40 - score} strokes`
   if (game === 'chope') return `${Math.floor(score / 10)} pts, ${score % 10} table${score % 10 === 1 ? '' : 's'}`
   if (game === 'sync') return `${score} beat${score === 1 ? '' : 's'} together`
+  if (game === 'pairs') return score >= 200 ? `all 8 pairs, ${score} pts` : `${score / 10} of 8 pairs`
+  if (game === 'quick') return `${2_500 - score} ms in all`
+  if (game === 'tower') return `${score} slice${score === 1 ? '' : 's'} high`
+  if (game === 'story') return `${score} line${score === 1 ? '' : 's'}`
   if (score >= SOLVED_BASE / 2) {
     const ms = SOLVED_BASE - score
     const m = Math.floor(ms / 60_000)
@@ -160,7 +203,8 @@ export function describeVsScore(game: VsGame, score: number | null) {
 export const emptyWeek = (week_start: string): WeekTotal => ({
   week_start, aleem: 0, nurul: 0, aleem_misses: 0, nurul_misses: 0, same_brains: 0, longest_rally: 0,
   aleem_proven: 0, nurul_proven: 0, aleem_bluffs: 0, nurul_bluffs: 0, aleem_duels: 0, nurul_duels: 0,
-  hands: 0, tot: 0, best_chapteh: 0, hth: 0, agak: 0, cannot: 0, doodle: 0, draw: 0, sync: 0, best_golf: 0,
+  hands: 0, tot: 0, best_chapteh: 0, hth: 0, agak: 0, cannot: 0, doodle: 0, draw: 0, sync: 0, best_golf: 0, ttl: 0, story: 0, best_tower: 0,
+  aleem_solo: 0, nurul_solo: 0, aleem_comeback: 0, nurul_comeback: 0,
 })
 
 export const HEART_CAP = 3
@@ -329,6 +373,10 @@ export function weekTotalsFrom(events: readonly MissEvent[]): WeekTotal[] {
     else if (e.kind === 'doodle') w.doodle += e.points
     else if (e.kind === 'draw') w.draw += e.points
     else if (e.kind === 'sync') w.sync += e.points
+    else if (e.kind === 'ttl') w.ttl += e.points
+    else if (e.kind === 'story') w.story += e.points
+    else if (e.kind === 'solo' || e.kind === 'solo_win') w[e.player === 'Aleem' ? 'aleem_solo' : 'nurul_solo'] += e.points
+    else if (e.kind === 'comeback') w[e.player === 'Aleem' ? 'aleem_comeback' : 'nurul_comeback'] += e.points
     byWeek.set(k, w)
   }
   return [...byWeek.values()].sort((a, b) => b.week_start.localeCompare(a.week_start))
@@ -347,7 +395,7 @@ export function history(weeks: readonly WeekTotal[], currentWeek: string, liveWe
   const merged = weeks.filter((w) => w.week_start !== currentWeek)
   const stored = weeks.find((w) => w.week_start === currentWeek)
   // Bluffs and rally lengths aren't in the ledger, so the live week keeps the database's.
-  if (liveWeek) merged.push({ ...liveWeek, aleem_bluffs: stored?.aleem_bluffs ?? 0, nurul_bluffs: stored?.nurul_bluffs ?? 0, best_chapteh: stored?.best_chapteh ?? 0, best_golf: stored?.best_golf ?? 0 })
+  if (liveWeek) merged.push({ ...liveWeek, aleem_bluffs: stored?.aleem_bluffs ?? 0, nurul_bluffs: stored?.nurul_bluffs ?? 0, best_chapteh: stored?.best_chapteh ?? 0, best_golf: stored?.best_golf ?? 0, best_tower: stored?.best_tower ?? 0 })
   else if (stored) merged.push(stored)
   merged.sort((a, b) => b.week_start.localeCompare(a.week_start))
   const rows: HistoryRow[] = merged.map((w) => ({

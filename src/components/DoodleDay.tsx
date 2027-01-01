@@ -96,7 +96,7 @@ export function DoodleDay({ backend, me, partner, refresh, onBack, onChange, toa
               <>
                 <p className="muted small">You get {DOODLE_SECONDS} seconds. No erasing your way to a masterpiece. {theirEntry ? `${partner} has already drawn theirs.` : ''}</p>
                 <button className="pill" onClick={start} data-testid="doodle-start">Start drawing</button>
-                <p className="muted small">You’ll see each other’s once you’ve both drawn, and it’s +{DOODLE_POINTS} misses each.</p>
+                <p className="muted small">You’ll see each other’s once you’ve both drawn, and it’s +{DOODLE_POINTS} misses each. You get +1 for drawing, either way.</p>
               </>
             ) : (
               <>

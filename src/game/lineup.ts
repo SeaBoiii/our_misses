@@ -1,63 +1,45 @@
 // The daily lineup: each Singapore day has one daily game, three versus games and one
-// together game, on a 40-day cycle (made once by a script, so it's fair: every daily game
-// comes up 8 times, every versus game 15 and every together game 10; no daily or together
-// game two days running, and two days in a row share at most one versus game).
+// together game, plus two solo games anyone can play alone. Each slot walks its own short cycle, so every game in a slot comes up equally
+// often and never two days running (the versus cycle was made once by a script; two days in a
+// row share at most one versus game).
 // Mirrors our_misses_private.lineup in the newest migration that has the lineup markers
 // (lineup.test.ts compares them).
+import type { SoloGame } from './solo'
 import type { VsGame } from './rules'
 
-export type DailyGame = 'prove' | 'tot' | 'hth' | 'agak' | 'doodle'
+export type DailyGame = 'prove' | 'tot' | 'hth' | 'agak' | 'doodle' | 'ttl'
 export interface Lineup {
   day: string
   daily: DailyGame
   play: VsGame[]
+  /** Games you can play alone, any time. (Missing until the database has them.) */
+  solo?: SoloGame[]
   /** Demo/testing only: every game is on. */
   all?: boolean
 }
 export interface Lineups { today: Lineup; tomorrow: Lineup }
 
-export const LINEUP_CYCLE: { daily: DailyGame; play: VsGame[] }[] = [
-  { daily: 'prove', play: ['pour', 'quiz', 'sps', 'draw'] },
-  { daily: 'doodle', play: ['kopi', 'chope', 'tug', 'cannot'] },
-  { daily: 'agak', play: ['golf', 'mrt', 'kopi', 'chapteh'] },
-  { daily: 'tot', play: ['chope', 'golf', 'sps', 'sync'] },
-  { daily: 'hth', play: ['quiz', 'tug', 'mrt', 'draw'] },
-  { daily: 'agak', play: ['pour', 'mrt', 'chope', 'chapteh'] },
-  { daily: 'hth', play: ['kopi', 'golf', 'quiz', 'sync'] },
-  { daily: 'prove', play: ['tug', 'pour', 'sps', 'cannot'] },
-  { daily: 'tot', play: ['sps', 'mrt', 'chope', 'chapteh'] },
-  { daily: 'doodle', play: ['tug', 'pour', 'quiz', 'sync'] },
-  { daily: 'prove', play: ['golf', 'kopi', 'mrt', 'draw'] },
-  { daily: 'doodle', play: ['quiz', 'sps', 'golf', 'cannot'] },
-  { daily: 'hth', play: ['pour', 'tug', 'kopi', 'draw'] },
-  { daily: 'tot', play: ['chope', 'golf', 'pour', 'sync'] },
-  { daily: 'agak', play: ['mrt', 'kopi', 'chope', 'cannot'] },
-  { daily: 'prove', play: ['tug', 'sps', 'quiz', 'chapteh'] },
-  { daily: 'agak', play: ['golf', 'sps', 'pour', 'draw'] },
-  { daily: 'tot', play: ['quiz', 'mrt', 'kopi', 'chapteh'] },
-  { daily: 'doodle', play: ['chope', 'tug', 'golf', 'sync'] },
-  { daily: 'hth', play: ['sps', 'quiz', 'chope', 'cannot'] },
-  { daily: 'agak', play: ['tug', 'kopi', 'mrt', 'sync'] },
-  { daily: 'doodle', play: ['pour', 'quiz', 'kopi', 'cannot'] },
-  { daily: 'hth', play: ['sps', 'golf', 'pour', 'draw'] },
-  { daily: 'prove', play: ['chope', 'tug', 'mrt', 'chapteh'] },
-  { daily: 'tot', play: ['quiz', 'golf', 'tug', 'draw'] },
-  { daily: 'agak', play: ['pour', 'chope', 'kopi', 'cannot'] },
-  { daily: 'doodle', play: ['mrt', 'sps', 'pour', 'chapteh'] },
-  { daily: 'tot', play: ['kopi', 'quiz', 'chope', 'sync'] },
-  { daily: 'prove', play: ['sps', 'golf', 'tug', 'draw'] },
-  { daily: 'hth', play: ['mrt', 'tug', 'pour', 'sync'] },
-  { daily: 'tot', play: ['sps', 'chope', 'golf', 'cannot'] },
-  { daily: 'prove', play: ['mrt', 'kopi', 'quiz', 'chapteh'] },
-  { daily: 'agak', play: ['kopi', 'sps', 'tug', 'sync'] },
-  { daily: 'hth', play: ['chope', 'pour', 'mrt', 'draw'] },
-  { daily: 'doodle', play: ['quiz', 'golf', 'chope', 'chapteh'] },
-  { daily: 'hth', play: ['pour', 'kopi', 'tug', 'cannot'] },
-  { daily: 'tot', play: ['sps', 'golf', 'quiz', 'chapteh'] },
-  { daily: 'prove', play: ['mrt', 'quiz', 'chope', 'draw'] },
-  { daily: 'doodle', play: ['sps', 'kopi', 'pour', 'sync'] },
-  { daily: 'agak', play: ['golf', 'mrt', 'tug', 'cannot'] },
+/** One a day, in this order. */
+export const DAILY_CYCLE: DailyGame[] = ['hth', 'agak', 'doodle', 'ttl', 'tot', 'prove']
+/** Three a day, on their own cycle: every game equally often, consecutive days sharing at most one. */
+export const VERSUS_CYCLE: VsGame[][] = [
+  ['tug', 'kopi', 'quick'],
+  ['chope', 'pairs', 'mrt'],
+  ['pour', 'golf', 'quiz'],
+  ['sps', 'tower', 'kopi'],
+  ['chope', 'mrt', 'tug'],
+  ['golf', 'quick', 'sps'],
+  ['quiz', 'tower', 'pairs'],
+  ['pour', 'kopi', 'quick'],
+  ['pour', 'mrt', 'chope'],
+  ['sps', 'quiz', 'tower'],
+  ['golf', 'tug', 'pairs'],
 ]
+/** One a day, in this order. */
+export const TOGETHER_CYCLE: VsGame[] = ['sync', 'draw', 'story', 'chapteh', 'cannot']
+
+/** Two a day: a quick one and a longer one, each back every 4 days. */
+export const SOLO_CYCLE: [SoloGame[], SoloGame[]] = [['tower', 'quick', 'pairs', 'kopi'], ['quiz', 'golf', 'mrt', 'pour']]
 
 const dayNumber = (day: string) => Math.round(Date.parse(`${day}T00:00:00Z`) / 86_400_000)
 export const nextDay = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)
@@ -65,9 +47,9 @@ export const previousDay = (day: string) => new Date(Date.parse(`${day}T00:00:00
 
 /** The lineup for a Singapore date (YYYY-MM-DD). */
 export function lineupFor(day: string): Lineup {
-  const n = LINEUP_CYCLE.length
-  const c = LINEUP_CYCLE[((dayNumber(day) % n) + n) % n]
-  return { day, daily: c.daily, play: [...c.play] }
+  const n = dayNumber(day)
+  const at = <T,>(list: readonly T[]) => list[((n % list.length) + list.length) % list.length]
+  return { day, daily: at(DAILY_CYCLE), play: [...at(VERSUS_CYCLE), at(TOGETHER_CYCLE)], solo: SOLO_CYCLE.map(at) }
 }
 
 /** With no lineup yet (or a failed fetch), show everything and let the database decide. */

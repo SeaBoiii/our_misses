@@ -8,25 +8,33 @@ import {
   chopeMover, chopeReplay, chopeValue, CHOPE_STOOLS, DOODLE_POINTS, doodleOfDay, DRAW_SECOND_HALF, DRAW_SWAP_MS, drawDeck,
   golfCourse, golfScore, strokesFit, syncMisses, syncSong, type ChopeMoveRow, type Stroke,
 } from '../game/batch2'
+import {
+  PAIRS, pairsScore, QUICK_ROUNDS, QUICK_ROUND_MS, quickDelays, quickScore, storyMisses, storyWriter, ttlPoints, type StoryLine,
+} from '../game/batch3'
 import * as C from '../chope/engine.js'
 import * as G from '../golf/engine.js'
 import { proveTarget } from '../game/catch'
 import { AGAK_CARDS } from '../content/agak'
+import { COMEBACK_MIN_GAP, comebackPoints, comebackUpTo, SECOND_WIND } from '../game/comeback'
 import { lineupFor, nextDay } from '../game/lineup'
 import {
   flightMs, HANDS_DAILY_CAP, HANDS_SECONDS_PER_MISS, QUIZ_QUESTIONS, QUIZ_SECONDS, quizPoints, RALLY_DAILY_CAP, rallyMisses,
   randomZone, REASONS, TAG_WINDOW_MS, totOfDay, totPoints,
 } from '../game/more'
+import { SOLO_TIERS, SOLO_WIN, soloPoints, soloScore, type SoloGame } from '../game/solo'
 import {
   dayKey, DUEL_COUNTDOWN_MS, DUEL_POINTS, emptyWeek, HEART_CAP, heartsAt, partnerOf, PLAYERS, rallyFor,
   sameBrainPartner, spendHeart, VS_LENGTH_MS, vsScore, WEEK_MS, weekKey, weekStartMs, weekTotalsFrom,
-  type AgakRound, type DoodleDay, type DoodleEntry, type Duel, type HthDay, type HthEntry, type MissEvent, type Player, type ProveDay, type ProveEntry,
-  type ReasonCount, type SendResult, type SpsThrow, type TotDay, type TotEntry, type VsGame, type WeekTotal,
+  type AgakRound, type ComebackStatus, type DoodleDay, type DoodleEntry, type Duel, type HthDay, type StoryRecord, type TtlDay, type TtlEntry, type HthEntry, type MissEvent, type Player, type ProveDay, type ProveEntry,
+  type ReasonCount, type SendResult, type SoloEntry, type SoloStatus, type SpsThrow, type TotDay, type TotEntry, type VsGame, type WeekTotal,
 } from '../game/rules'
 
 interface TotRow { question: string; mine: number; guess: number; settled: boolean }
 interface HthRow { question: string; answer: string }
 interface AgakRow { psychic: Player; card: string; target: number; clue: string | null; needle: number | null; score: number | null }
+
+interface SoloRowSave { tries: number; started_at: number; finished_at: number | null; score: number; points: number }
+interface ComebackRow { gap: number; tries: number; started_at: number; finished_at: number | null; grip: number | null; points: number | null; second_wind: boolean | null }
 
 interface ProveRow { level: number; started_at: number; finished_at: number | null; score: number | null; passed: boolean | null; settled: boolean }
 interface DuelRow {
@@ -55,6 +63,10 @@ interface DemoSave {
   sps?: Record<number, Record<Player, SpsThrow[]>>
   doodle?: Record<string, Partial<Record<Player, { prompt: string; strokes: Stroke[] }>>>
   chope?: Record<number, ChopeMoveRow[]>
+  ttl?: Record<string, Partial<Record<Player, { statements: string[]; lie: number; guess: number | null }>>>
+  story?: Record<number, StoryLine[]>
+  solo?: Record<string, Partial<Record<SoloGame, Partial<Record<Player, SoloRowSave>>>>>
+  comeback?: Record<string, ComebackRow>
 }
 const KEY = 'our_misses_demo_v1'
 // Test switches: ?samebrain makes the pretend partner always miss you at the same moment;
@@ -62,7 +74,9 @@ const KEY = 'our_misses_demo_v1'
 // This or That and Hold hands, but plays them slowly); ?duelme / ?pourme / ?quizme / ?chaptehme
 // make her challenge you right away; ?handsme makes her ask to hold hands; ?fastbot makes her
 // solve a Pour-off in 12 seconds. ?kopime / ?spsme / ?cannotme challenge you to the batch 1 games,
-// and ?golfme / ?chopeme / ?drawme / ?syncme to the batch 2 ones.
+// ?golfme / ?chopeme / ?drawme / ?syncme to the batch 2 ones, and ?pairsme / ?quickme / ?towerme /
+// ?storyme to the batch 3 ones. ?solofirst: she's already had her go at today's solo games.
+// ?behind starts you 42 behind this season, for Comeback missu.
 const params = new URLSearchParams(location.search)
 const QUIET = params.has('quiet')
 // ?allgames turns the daily rotation off; ?lineupday=YYYY-MM-DD plays as if it were that day.
@@ -118,6 +132,10 @@ export function demoBackend(me: Player): Backend {
   save.sps ??= {}
   save.doodle ??= {}
   save.chope ??= {}
+  save.ttl ??= {}
+  save.story ??= {}
+  save.solo ??= {}
+  save.comeback ??= {}
   const prove = save.prove
   const duels = save.duels
   const tot = save.tot
@@ -126,6 +144,10 @@ export function demoBackend(me: Player): Backend {
   const sps = save.sps
   const doodle = save.doodle
   const chope = save.chope
+  const ttl = save.ttl
+  const story = save.story
+  const solo = save.solo
+  const comeback = save.comeback
   const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(save)) } catch { /* ignore */ } }
   let onEvent: ((e: MissEvent, change: Change) => void) | null = null
   let onPresence: ((here: Player[]) => void) | null = null
@@ -144,11 +166,13 @@ export function demoBackend(me: Player): Backend {
     return { hearts, next_at: nextAt === null ? null : new Date(nextAt).toISOString() }
   }
 
-  function record(player: Player, kind: 'prove_it' | 'duel' | 'hands' | 'tot' | 'rally' | 'hth' | 'agak' | 'cannot' | 'doodle' | 'draw' | 'sync', points: number, t: number) {
-    const e: MissEvent = { id: save.nextId++, player, kind, charge: null, rally_length: null, rally_bonus: 0, points, ref_id: null, created_at: new Date(t).toISOString(), reason: null }
+  function record(player: Player, kind: Exclude<MissEvent['kind'], 'miss' | 'same_brain'>, points: number, t: number, note: string | null = null) {
+    const e: MissEvent = { id: save.nextId++, player, kind, charge: null, rally_length: null, rally_bonus: 0, points, ref_id: null, created_at: new Date(t).toISOString(), reason: null, note }
     save.events.push(e)
     later(0, () => onEvent?.(e, 'insert'))
   }
+  /** +1 for doing your part of a daily, whether or not the other one does theirs. */
+  const showedUp = (p: Player, game: string) => record(p, 'daily', 1, Date.now(), game)
   const todayPoints = (p: Player, kind: MissEvent['kind'], t: number) => save.events
     .filter((e) => e.player === p && e.kind === kind && dayKey(Date.parse(e.created_at)) === dayKey(t))
     .reduce((sum, e) => sum + e.points, 0)
@@ -199,14 +223,14 @@ export function demoBackend(me: Player): Backend {
     // Scissors-Paper-Stone is scored from the throws, never from what a phone says.
     const a = d.game === 'sps' ? spsState(throws.Aleem, throws.Nurul).mine : d.aleem_score ?? 0
     const n = d.game === 'sps' ? spsState(throws.Nurul, throws.Aleem).mine : d.nurul_score ?? 0
-    if (d.game === 'cannot' || d.game === 'draw' || d.game === 'sync') {
-      // Together: words (or every 4 beats) both phones agree on, 6 a game and 12 a day.
-      const together = Math.min(a, n)
+    if (d.game === 'cannot' || d.game === 'draw' || d.game === 'sync' || d.game === 'story') {
+      // Together: what both phones agree on (Our Story: the lines held here), 6 a game and 12 a day.
+      const together = d.game === 'story' ? (story[d.id] ?? []).filter((l) => l.line).length : Math.min(a, n)
       const kind = d.game
-      Object.assign(d, { aleem_score: a, nurul_score: n, winner: 'tie', points: 0, settled_at: t })
+      Object.assign(d, { aleem_score: kind === 'story' ? together : a, nurul_score: kind === 'story' ? together : n, winner: 'tie', points: 0, settled_at: t })
       for (const p of PLAYERS) {
-        const earned = kind === 'sync'
-          ? Math.max(0, Math.min(syncMisses(together), 12 - todayPoints(p, 'sync', t)))
+        const earned = kind === 'sync' || kind === 'story'
+          ? Math.max(0, Math.min(kind === 'sync' ? syncMisses(together) : storyMisses(together), 12 - todayPoints(p, kind, t)))
           : cannotMisses(together, todayPoints(p, kind, t))
         if (earned > 0) record(p, kind, earned, t)
       }
@@ -292,7 +316,7 @@ export function demoBackend(me: Player): Backend {
   const scoreKey = (p: Player): 'aleem_score' | 'nurul_score' => (p === 'Aleem' ? 'aleem_score' : 'nurul_score')
 
   const lineupDay = () => LINEUP_DAY ?? dayKey(Date.now())
-  const onToday = (game: string) => ALL_GAMES || (['prove', 'tot', 'hth', 'agak', 'doodle'].includes(game) ? lineupFor(lineupDay()).daily === game : lineupFor(lineupDay()).play.includes(game as VsGame))
+  const onToday = (game: string) => ALL_GAMES || (['prove', 'tot', 'hth', 'agak', 'doodle', 'ttl'].includes(game) ? lineupFor(lineupDay()).daily === game : lineupFor(lineupDay()).play.includes(game as VsGame))
 
   function startDuel(by: Player, game: VsGame) {
     const t = Date.now()
@@ -364,6 +388,15 @@ export function demoBackend(me: Player): Backend {
     if (d.game === 'chope') { later(Math.max(0, d.starts_at - Date.now()) + 300, () => chopeBotMove(d)); return }
     if (d.game === 'draw') { drawBot(d); return }
     if (d.game === 'sync') { syncBot(d); return }
+    if (d.game === 'pairs') { pairsBot(d); return }
+    if (d.game === 'quick') { quickBot(d); return }
+    if (d.game === 'tower') { towerBot(d); return }
+    if (d.game === 'story') {
+      later(Math.max(0, d.starts_at - Date.now()) + 1_500, () => storyBotMove(d))
+      // When the two minutes are up, her phone reports too (the lines are counted from the store).
+      later(Math.max(0, d.starts_at + VS_LENGTH_MS.story - Date.now()) + 1_000, () => { report(d, partner, 0, false, Date.now()); onSignal?.({ type: 'duel_done', id: d.id }) })
+      return
+    }
     if (d.game === 'cannot') { cannotBot(d); return }
     if (d.game === 'tug') {
       const rate = QUIET ? 3 : 5.5 + Math.random() * 3
@@ -589,6 +622,90 @@ export function demoBackend(me: Player): Backend {
     })
   }
 
+  // ---- Pair Up, Quick Draw, Toast Tower: she plays a decent game --------------------------
+  function pairsBot(d: DuelRow) {
+    const ms = QUIET ? 70_000 : 35_000 + Math.random() * 20_000
+    const turns = QUIET ? 22 : roll(12, 16)
+    for (let found = 1; found <= PAIRS; found++) {
+      later(Math.max(0, d.starts_at - Date.now()) + (ms * found) / PAIRS, () => {
+        if (d.settled_at !== null) return
+        onSignal?.({ type: 'duel_progress', value: found < PAIRS ? found * 10 : pairsScore(PAIRS, turns, ms / 1000) })
+        if (found === PAIRS) later(400, () => { report(d, partner, pairsScore(PAIRS, turns, ms / 1000), false, Date.now()); onSignal?.({ type: 'duel_done', id: d.id }) })
+      })
+    }
+  }
+  function quickBot(d: DuelRow) {
+    const times: number[] = []
+    quickDelays(d.seed).forEach((delay, r) => {
+      const ms = QUIET ? roll(450, 650) : roll(210, 360)
+      later(Math.max(0, d.starts_at + r * QUICK_ROUND_MS + delay + ms - Date.now()), () => {
+        if (d.settled_at !== null) return
+        times.push(ms)
+        onSignal?.({ type: 'quick', round: r, ms })
+        if (times.length === QUICK_ROUNDS) later(600, () => { report(d, partner, quickScore(times), false, Date.now()); onSignal?.({ type: 'duel_done', id: d.id }) })
+      })
+    })
+  }
+  function towerBot(d: DuelRow) {
+    const height = QUIET ? roll(3, 6) : roll(8, 16)
+    for (let h = 1; h <= height; h++) {
+      later(Math.max(0, d.starts_at - Date.now()) + h * 1_800, () => { if (d.settled_at === null) onSignal?.({ type: 'duel_progress', value: h }) })
+    }
+    later(Math.max(0, d.starts_at - Date.now()) + height * 1_800 + 1_500, () => { report(d, partner, height, false, Date.now()); onSignal?.({ type: 'duel_done', id: d.id }) })
+  }
+
+  // ---- Our Story: she writes when it's her turn -----------------------------------------
+  const PRETEND_LINES = [
+    'Then a very confident pigeon joined us.',
+    'So we did the only sensible thing and bought ice cream.',
+    'Nobody believed us, but it really happened.',
+    'Somehow the aunty already knew our names.',
+    'It started to rain, of course.',
+    'We laughed so hard we missed the next one too.',
+    'And that’s how we ended up with a goat.',
+    'You said it was fine. It was not fine.',
+  ]
+  function storyBotMove(d: DuelRow) {
+    const lines = story[d.id] ?? []
+    const n = lines.length + 1
+    if (d.settled_at !== null || n > 40 || storyWriter(n, d.started_by) !== partner) return
+    if (Date.now() > d.starts_at + VS_LENGTH_MS.story) return
+    later(QUIET ? 3_000 : 2_000 + Math.random() * 2_000, () => {
+      const now = story[d.id] ?? []
+      if (now.length !== lines.length || d.settled_at !== null || Date.now() > d.starts_at + VS_LENGTH_MS.story) return
+      story[d.id] = [...now, { n, player: partner, line: PRETEND_LINES[(n + d.seed) % PRETEND_LINES.length] }]
+      persist()
+      onSignal?.({ type: 'story_moved', n })
+    })
+  }
+
+  // ---- Two Truths & a Lie --------------------------------------------------------------
+  const PRETEND_TTL = ['I had kopi peng for lunch', 'I sang in the lift', 'I saw an otter by the canal']
+  function ttlDay(day: string): TtlDay {
+    const rows = ttl[day] ?? {}
+    const wrote = Boolean(rows[me])
+    const revealed = PLAYERS.every((p) => rows[p] && rows[p]!.guess !== null)
+    const entry = (p: Player): TtlEntry | null => {
+      const r = rows[p]
+      if (!r) return null
+      if (p === me || revealed) return { statements: r.statements, lie: r.lie, guess: r.guess }
+      return wrote ? { statements: r.statements, guessed: r.guess !== null } : { written: true }
+    }
+    return { day, revealed, Aleem: entry('Aleem'), Nurul: entry('Nurul') }
+  }
+  const ttlStatus = () => {
+    const t = Date.now()
+    return { now: new Date(t).toISOString(), day: dayKey(t), today: ttlDay(dayKey(t)) }
+  }
+  function settleTtl(day: string, t: number) {
+    const [a, n] = [ttl[day]?.Aleem, ttl[day]?.Nurul]
+    if (!a || !n || a.guess === null || n.guess === null) return
+    const pa = ttlPoints(a.guess, n.lie, n.guess, a.lie)
+    const pn = ttlPoints(n.guess, a.lie, a.guess, n.lie)
+    if (pa > 0) record('Aleem', 'ttl', pa, t)
+    if (pn > 0) record('Nurul', 'ttl', pn, t)
+  }
+
   // ---- Doodle Day: she draws you a heart -------------------------------------------------
   const PRETEND_DOODLE: Stroke[] = [{
     c: 1, w: 3,
@@ -676,7 +793,7 @@ export function demoBackend(me: Player): Backend {
       }
       persist()
       if (psychic === partner) {
-        later(QUIET ? 3_000 : 1_500, () => { agak[day].clue = pretendClue(agak[day].target); persist(); onSignal?.({ type: 'agak_moved' }) })
+        later(QUIET ? 3_000 : 1_500, () => { agak[day].clue = pretendClue(agak[day].target); showedUp(partner, 'agak'); persist(); onSignal?.({ type: 'agak_moved' }) })
       }
     }
     const lastDay = Object.keys(agak).filter((x) => x < day && agak[x].needle !== null).sort().pop()
@@ -709,6 +826,61 @@ export function demoBackend(me: Player): Backend {
   const totStatus = () => {
     const t = Date.now()
     return { now: new Date(t).toISOString(), day: dayKey(t), today: totDay(dayKey(t)) }
+  }
+
+  // ---- Solo games -------------------------------------------------------------------
+  const soloGames = (): SoloGame[] => (ALL_GAMES ? (Object.keys(SOLO_TIERS) as SoloGame[]) : lineupFor(lineupDay()).solo ?? [])
+  function soloFor(day: string, game: SoloGame, p: Player, fresh: SoloRowSave) {
+    const rows = ((solo[day] ??= {})[game] ??= {})
+    return (rows[p] = fresh)
+  }
+  function soloDone(day: string, game: SoloGame, p: Player, score: number) {
+    const t = Date.now()
+    const rows = solo[day]![game]!
+    Object.assign(rows[p]!, { finished_at: t, score, points: soloPoints(game, score) })
+    record(p, 'solo', rows[p]!.points, t, game)
+    const them = rows[partnerOf(p)]
+    if (them?.finished_at && them.score !== score) record(score > them.score ? p : partnerOf(p), 'solo_win', SOLO_WIN, t, game)
+    persist()
+  }
+  /** She lands somewhere in the middle of the tiers. */
+  function partnerSolo(day: string, game: SoloGame) {
+    if (solo[day]?.[game]?.[partner]) return
+    soloFor(day, game, partner, { tries: 1, started_at: Date.now() - 60_000, finished_at: null, score: 0, points: 0 })
+    const [, mid, high] = SOLO_TIERS[game]
+    soloDone(day, game, partner, roll(mid, high))
+  }
+  function soloStatus(): SoloStatus {
+    const t = Date.now()
+    const day = dayKey(t)
+    const entry = (game: SoloGame, p: Player): SoloEntry | null => {
+      const r = solo[day]?.[game]?.[p]
+      if (!r) return null
+      if (p === me) return r.finished_at ? { finished: true, score: r.score, points: r.points, tries: r.tries } : { finished: false, score: null, points: null, tries: r.tries }
+      if (!r.finished_at) return null
+      return solo[day]?.[game]?.[me]?.finished_at ? { finished: true, score: r.score, points: r.points } : { played: true }
+    }
+    return { now: new Date(t).toISOString(), day, games: soloGames().map((game) => ({ game, Aleem: entry(game, 'Aleem'), Nurul: entry(game, 'Nurul') })) }
+  }
+
+  // ---- Comeback missu ----------------------------------------------------------------
+  const behind = (t: number) => save.events.filter((e) => Date.parse(e.created_at) >= weekStartMs(t))
+    .reduce((sum, e) => sum + (e.player === me ? -e.points : e.points), 0)
+  const isLastDay = (day: string) => new Date(`${day}T12:00:00Z`).getUTCDay() === 0
+  function comebackStatus(): ComebackStatus {
+    const t = Date.now()
+    const day = dayKey(t)
+    const gap = behind(t)
+    const r = comeback[day]
+    return {
+      now: new Date(t).toISOString(), day, behind: Math.max(0, gap), up_to: comebackUpTo(gap, isLastDay(day)), last_day: isLastDay(day),
+      mine: r ? { finished: r.finished_at !== null, tries: r.tries, gap: r.gap, grip: r.grip, points: r.points, second_wind: r.second_wind } : null,
+    }
+  }
+  if (params.has('behind') && behind(Date.now()) < COMEBACK_MIN_GAP && !comeback[dayKey(Date.now())]) {
+    const at = new Date(Math.max(weekStartMs(Date.now()) + 1_000, Date.now() - 2 * 3_600_000)).toISOString()
+    for (let i = 0; i < 14; i++) save.events.push({ id: save.nextId++, player: partner, kind: 'miss', charge: 3, rally_length: 1, rally_bonus: 0, points: 3, ref_id: null, created_at: at, reason: null })
+    persist()
   }
 
   // ---- Chapteh and Hold hands: she answers your phone's signals ------------------------
@@ -821,12 +993,14 @@ export function demoBackend(me: Player): Backend {
       if (!onToday('tot')) throw new Error('This or That is not on today')
       if (tot[day]?.[me]) throw new Error('already answered today')
       tot[day] = { ...tot[day], [me]: { question, mine, guess, settled: false } }
+      showedUp(me, 'tot')
       persist()
       if (!tot[day]?.[partner]) {
         // She answers a moment after you.
         later(1_500, () => {
           if (tot[day]?.[partner]) return
           tot[day] = { ...tot[day], [partner]: { question: totOfDay(day).id, mine: roll(0, 1), guess: roll(0, 1), settled: false } }
+          showedUp(partner, 'tot')
           settleTot(day, Date.now())
           onSignal?.({ type: 'tot_answered' })
         })
@@ -850,11 +1024,13 @@ export function demoBackend(me: Player): Backend {
       if (!onToday('hth')) throw new Error('Heart to Heart is not on today')
       if (hth[day]?.[me]) throw new Error('already answered today')
       hth[day] = { ...hth[day], [me]: { question, answer: text } }
+      showedUp(me, 'hth')
       persist()
       if (!hth[day]?.[partner]) {
         later(QUIET ? 4_000 : 2_000, () => {
           if (hth[day]?.[partner]) return
           hth[day] = { ...hth[day], [partner]: { question: hthOfDay(day).id, answer: PRETEND_ANSWERS[Math.floor(Math.random() * PRETEND_ANSWERS.length)] } }
+          showedUp(partner, 'hth')
           settleHth(day, Date.now())
           persist()
           onSignal?.({ type: 'hth_answered' })
@@ -878,6 +1054,7 @@ export function demoBackend(me: Player): Backend {
       if (text.length < 1 || text.length > 80) throw new Error('a clue is 1 to 80 characters')
       if (!r || r.psychic !== me || r.clue !== null) throw new Error('only today’s Psychic can give one clue')
       r.clue = text
+      showedUp(me, 'agak')
       persist()
       // She sets the needle after a think, usually close.
       later(QUIET ? 5_000 : 2_500, () => {
@@ -931,12 +1108,14 @@ export function demoBackend(me: Player): Backend {
       if (!onToday('doodle')) throw new Error('Doodle Day is not on today')
       if (doodle[day]?.[me]) throw new Error('already drew today')
       doodle[day] = { ...doodle[day], [me]: { prompt, strokes } }
+      showedUp(me, 'doodle')
       persist()
       const settle = (at: number) => { if (doodle[day]?.Aleem && doodle[day]?.Nurul) for (const p of PLAYERS) record(p, 'doodle', DOODLE_POINTS, at) }
       if (!doodle[day]?.[partner]) {
         later(QUIET ? 4_000 : 2_000, () => {
           if (doodle[day]?.[partner]) return
           doodle[day] = { ...doodle[day], [partner]: { prompt: doodleOfDay(day).id, strokes: PRETEND_DOODLE } }
+          showedUp(partner, 'doodle')
           settle(Date.now())
           persist()
           onSignal?.({ type: 'doodle_drawn' })
@@ -964,6 +1143,137 @@ export function demoBackend(me: Player): Backend {
       chopeBotMove(d)
       chopeDone(d)
       return [...chope[d.id]]
+    },
+    async ttlToday() {
+      await pause(60)
+      return ttlStatus()
+    },
+    async ttlWrite(statements, lie) {
+      await pause()
+      const day = dayKey(Date.now())
+      const clean = statements.map((x) => x.trim())
+      if (clean.length !== 3 || clean.some((x) => x.length < 1 || x.length > 100) || !(lie >= 0 && lie <= 2)) throw new Error('three things, 1 to 100 characters each')
+      if (!onToday('ttl')) throw new Error('Two Truths & a Lie is not on today')
+      if (ttl[day]?.[me]) throw new Error('already wrote today')
+      ttl[day] = { ...ttl[day], [me]: { statements: clean, lie, guess: null } }
+      showedUp(me, 'ttl')
+      persist()
+      if (!ttl[day]?.[partner]) {
+        later(QUIET ? 4_000 : 1_500, () => {
+          if (ttl[day]?.[partner]) return
+          ttl[day] = { ...ttl[day], [partner]: { statements: PRETEND_TTL, lie: roll(0, 2), guess: null } }
+          showedUp(partner, 'ttl')
+          persist()
+          onSignal?.({ type: 'ttl_moved' })
+        })
+      }
+      return ttlStatus()
+    },
+    async ttlGuess(guess) {
+      await pause()
+      const t = Date.now()
+      const day = dayKey(t)
+      const rows = ttl[day] ?? {}
+      if (!(guess >= 0 && guess <= 2)) throw new Error('pick one of their three')
+      if (!rows.Aleem || !rows.Nurul) throw new Error('wait until you have both written yours')
+      if (rows[me]!.guess !== null) throw new Error('already guessed today')
+      rows[me]!.guess = guess
+      persist()
+      if (rows[partner]!.guess === null) {
+        later(QUIET ? 4_000 : 1_800, () => {
+          if (rows[partner]!.guess !== null) return
+          rows[partner]!.guess = roll(0, 2)
+          settleTtl(day, Date.now())
+          persist()
+          onSignal?.({ type: 'ttl_moved' })
+        })
+      } else settleTtl(day, t)
+      return ttlStatus()
+    },
+    async storyAdd(id, n, line) {
+      await pause(80)
+      const t = Date.now()
+      const d = duels.find((x) => x.id === id && x.game === 'story')
+      if (!d || d.settled_at !== null || t < d.starts_at || t > d.starts_at + VS_LENGTH_MS.story) throw new Error('no story to write in')
+      const lines = story[d.id] ?? []
+      const clean = line.trim() || null
+      if (clean && clean.length > 120) throw new Error('a line is up to 120 characters')
+      if (n !== lines.length + 1 || n > 40 || storyWriter(n, d.started_by) !== me) throw new Error('not your turn')
+      story[d.id] = [...lines, { n, player: me, line: clean }]
+      persist()
+      storyBotMove(d)
+      return [...story[d.id]]
+    },
+    async soloToday() {
+      await pause(60)
+      if (params.has('solofirst')) for (const game of soloGames()) partnerSolo(dayKey(Date.now()), game)
+      return soloStatus()
+    },
+    async soloStart(game) {
+      await pause()
+      const t = Date.now()
+      const day = dayKey(t)
+      if (!soloGames().includes(game)) throw new Error('that solo game is not on today')
+      const r = solo[day]?.[game]?.[me]
+      if (r?.finished_at) throw new Error('you have had your go today')
+      if (r && r.tries >= 2) throw new Error('that was your second try')
+      soloFor(day, game, me, { tries: (r?.tries ?? 0) + 1, started_at: t, finished_at: null, score: 0, points: 0 })
+      persist()
+      // The same board for both of them on a day.
+      return { game, seed: [...`${day}:${game}`].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 2_147_483_647, 7), started_at: new Date(t).toISOString() }
+    },
+    async soloFinish(game, value, solved = false) {
+      await pause()
+      const t = Date.now()
+      const day = Object.keys(solo).sort().reverse().find((d) => solo[d]?.[game]?.[me] && !solo[d]![game]![me]!.finished_at)
+      const r = day ? solo[day]![game]![me]! : null
+      if (!day || !r || t > r.started_at + VS_LENGTH_MS[game] + 60_000) throw new Error('no solo game in progress')
+      soloDone(day, game, me, soloScore(game, Math.round(value), solved, (t - r.started_at) / 1000))
+      // She has her go a little later.
+      if (!QUIET) later(3_000 + Math.random() * 4_000, () => partnerSolo(day, game))
+      return soloStatus()
+    },
+    async comebackToday() {
+      await pause(60)
+      return comebackStatus()
+    },
+    async comebackStart() {
+      await pause()
+      const t = Date.now()
+      const day = dayKey(t)
+      const gap = behind(t)
+      const r = comeback[day]
+      if (gap < COMEBACK_MIN_GAP) throw new Error('you are not far enough behind for a comeback')
+      if (r?.finished_at) throw new Error('one comeback a day')
+      if (r && r.tries >= 2) throw new Error('that was your second try')
+      comeback[day] = { gap, tries: (r?.tries ?? 0) + 1, started_at: t, finished_at: null, grip: null, points: null, second_wind: null }
+      persist()
+      return { started_at: new Date(t).toISOString(), behind: gap, up_to: comebackUpTo(gap, isLastDay(day)), seed: roll(0, 1_000_000) }
+    },
+    async comebackFinish(grip) {
+      await pause()
+      const t = Date.now()
+      const day = Object.keys(comeback).sort().reverse().find((d) => comeback[d].finished_at === null)
+      const r = day ? comeback[day] : null
+      if (!day || !r || t > r.started_at + 180_000) throw new Error('no comeback in progress')
+      if (t < r.started_at + 18_000) throw new Error('the comeback is not over yet')
+      if (weekKey(r.started_at) !== weekKey(t)) throw new Error('that season has ended')
+      const points = comebackPoints(Math.min(r.gap, behind(t)), isLastDay(day), grip)
+      Object.assign(r, { finished_at: t, grip, points, second_wind: grip >= SECOND_WIND })
+      if (points > 0) record(me, 'comeback', points, t)
+      if (grip >= SECOND_WIND) save.hearts[me] = { stored: HEART_CAP, refilledAtMs: t }
+      persist()
+      return comebackStatus()
+    },
+    async storyGet(id) {
+      await pause(60)
+      return [...(story[id] ?? [])]
+    },
+    async storyAlbum(): Promise<StoryRecord[]> {
+      await pause(60)
+      return duels.filter((d) => d.game === 'story' && d.settled_at !== null && (story[d.id] ?? []).filter((l) => l.line).length >= 2)
+        .sort((a, b) => b.starts_at - a.starts_at)
+        .map((d) => ({ id: d.id, seed: d.seed, day: dayKey(d.starts_at), lines: story[d.id] ?? [] }))
     },
     async chopeGet(id) {
       await pause(60)
@@ -1021,6 +1331,9 @@ export function demoBackend(me: Player): Backend {
         if (d.game === 'golf' && t < d.starts_at + 6_000) throw new Error('the round is not over yet')
         if (d.game === 'draw' && t < d.starts_at + 85_000) throw new Error('the round is not over yet')
         if (d.game === 'sync' && t < d.starts_at + 24_000) throw new Error('the song is not over yet')
+        if ((d.game === 'pairs' && t < d.starts_at + 5_000) || (d.game === 'tower' && t < d.starts_at + 3_000)) throw new Error('too fast to be true')
+        if (d.game === 'quick' && t < d.starts_at + 28_000) throw new Error('the rounds are not over yet')
+        if (d.game === 'story' && t < d.starts_at + 115_000) throw new Error('the story is not over yet')
         if (d.game === 'chope' && t < d.starts_at + VS_LENGTH_MS.chope && (chope[d.id] ?? []).filter((m) => m.kind === 'place').length < CHOPE_STOOLS) {
           throw new Error('the game is not over yet')
         }
@@ -1100,7 +1413,7 @@ export function demoBackend(me: Player): Backend {
       if (params.has('kopime')) later(2_500, () => onSignal?.({ type: 'duel_invite', game: 'kopi' }))
       if (params.has('spsme')) later(2_500, () => onSignal?.({ type: 'duel_invite', game: 'sps' }))
       if (params.has('cannotme')) later(2_500, () => onSignal?.({ type: 'duel_invite', game: 'cannot' }))
-      for (const game of ['golf', 'chope', 'draw', 'sync'] as const) {
+      for (const game of ['golf', 'chope', 'draw', 'sync', 'pairs', 'quick', 'tower', 'story'] as const) {
         if (params.has(game + 'me')) later(2_500, () => onSignal?.({ type: 'duel_invite', game }))
       }
       if (params.has('handsme')) later(2_500, () => { handsOpen = true; onSignal?.({ type: 'hands', state: 'open' }) })

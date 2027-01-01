@@ -251,8 +251,9 @@ export function useDuel({ backend, offset, toast }: { backend: Backend; offset: 
         try {
           d = await backend.duelFinish(duel.id, mineRef.current, solvedRef.current)
         } catch (e) {
-          // Phones' clocks can disagree by a moment; anything else ends the game.
-          if (!(e instanceof Error && /not over/.test(e.message))) {
+          // Phones' clocks can disagree by a moment, and a quick game can end before the database
+          // will take a score ("not over yet", "too fast"): wait and retry. Anything else ends the game.
+          if (!(e instanceof Error && /not over|too fast/.test(e.message))) {
             toast(e instanceof Error ? e.message : 'The game failed', 'warn')
             go({ kind: 'idle' })
             return
@@ -281,3 +282,6 @@ export function useDuel({ backend, offset, toast }: { backend: Backend; offset: 
 }
 
 export type DuelApi = ReturnType<typeof useDuel>
+/** The part of a VS game its board needs. Solo rounds supply their own, with nobody on the other end. */
+export type RoundApi = Pick<DuelApi, 'me' | 'partner' | 'theirs' | 'serverNow' | 'setScore' | 'giveUp' | 'listen'>
+  & { backend: Pick<Backend, 'signal'>; solo?: boolean }

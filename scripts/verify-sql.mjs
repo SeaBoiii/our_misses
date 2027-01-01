@@ -111,20 +111,21 @@ try {
 
   // ---- The daily lineup: only today's games can be started ---------------------------
   const lineup = (await db.query('select public.our_misses_lineup() as r')).rows[0].r
-  assert.deepEqual(lineup.today, { day: '2026-11-22', daily: 'hth', play: ['sps', 'quiz', 'chope', 'cannot'] })
-  assert.deepEqual(lineup.tomorrow, { day: '2026-11-23', daily: 'agak', play: ['tug', 'kopi', 'mrt', 'sync'] })
-  await fails('select public.our_misses_prove_start(3)', [], 'P0001') // a Heart to Heart day
+  assert.deepEqual(lineup.today, { day: '2026-11-22', daily: 'agak', play: ['tug', 'kopi', 'quick', 'cannot'], solo: ['kopi', 'pour'] })
+  assert.deepEqual(lineup.tomorrow, { day: '2026-11-23', daily: 'doodle', play: ['chope', 'pairs', 'mrt', 'sync'], solo: ['tower', 'quiz'] })
+  await fails('select public.our_misses_prove_start(3)', [], 'P0001') // an Agak Agak day
   await fails(`select public.our_misses_doodle_submit('doodle-01', '[{"c":0,"w":2,"p":[1,2]}]')`, [], 'P0001')
   await fails("select public.our_misses_duel_start('mrt')", [], 'P0001') // not in today's four
+  await at(T0 + 15 * 60_000) // Monday 00:05: a Doodle Day now
   assert.equal((await db.query('select public.our_misses_agak_today() as r')).rows[0].r.today, null, 'No round is dealt on other days.')
-  await at(T0 + 15 * 60_000) // Monday 00:05: an Agak Agak day now
   await fails("select public.our_misses_tot_answer('tot-1', 0, 0)", [], 'P0001')
+  await fails(`select public.our_misses_ttl_write('["a","b","c"]', 0)`, [], 'P0001')
   await fails("select public.our_misses_duel_start('golf')", [], 'P0001')
-  // 40 days: one daily game, three versus games and one together game each day; never
+  // Four cycles (6 daily, 11 versus days, 5 together, 4 solo days) line up again after 660 days. Never
   // yesterday's daily or together game, and at most one of yesterday's versus games.
   await as(null)
-  const N = 40
-  const TOGETHER = ['chapteh', 'cannot', 'draw', 'sync']
+  const N = 660
+  const TOGETHER = ['chapteh', 'cannot', 'draw', 'sync', 'story']
   const cycle = (await db.query(`select our_misses_private.lineup(date '2026-11-22' + n) as l from generate_series(0, ${N}) n`)).rows.map((r) => r.l)
   const seen = {}
   for (let i = 0; i < N; i++) {
@@ -134,14 +135,16 @@ try {
     assert.notEqual(today.play[3], before.play[3])
     assert.equal(new Set(today.play).size, 4)
     assert.ok(TOGETHER.includes(today.play[3]) && today.play.slice(0, 3).every((g) => !TOGETHER.includes(g)))
-    for (const g of [today.daily, ...today.play]) seen[g] = (seen[g] ?? 0) + 1
+    assert.ok(today.solo.length === 2 && !today.solo.some((g) => before.solo.includes(g)))
+    for (const g of [today.daily, ...today.play, ...today.solo.map((x) => `solo ${x}`)]) seen[g] = (seen[g] ?? 0) + 1
   }
   assert.deepEqual(seen, {
-    prove: 8, tot: 8, hth: 8, agak: 8, doodle: 8,
-    tug: 15, pour: 15, quiz: 15, mrt: 15, kopi: 15, sps: 15, golf: 15, chope: 15,
-    chapteh: 10, cannot: 10, draw: 10, sync: 10,
+    prove: 110, tot: 110, hth: 110, agak: 110, doodle: 110, ttl: 110,
+    tug: 180, pour: 180, quiz: 180, mrt: 180, kopi: 180, sps: 180, golf: 180, chope: 180, pairs: 180, quick: 180, tower: 180,
+    chapteh: 132, cannot: 132, draw: 132, sync: 132, story: 132,
+    'solo tower': 165, 'solo quick': 165, 'solo pairs': 165, 'solo kopi': 165, 'solo quiz': 165, 'solo golf': 165, 'solo mrt': 165, 'solo pour': 165,
   })
-  assert.deepEqual({ ...cycle[N], day: 0 }, { ...cycle[0], day: 0 }, 'The cycle repeats every 40 days.')
+  assert.deepEqual({ ...cycle[N], day: 0 }, { ...cycle[0], day: 0 }, 'Everything lines up again after 660 days.')
   await as('anon')
   await fails('select public.our_misses_lineup()')
   await as('authenticated', ALEEM)
@@ -156,7 +159,7 @@ try {
   // A rally across midnight on Sunday.
   const a1 = await send(3)
   assert.equal(a1.events.length, 1)
-  assert.deepEqual({ ...a1.events[0], id: 0, created_at: 0 }, { id: 0, created_at: 0, player: 'Aleem', kind: 'miss', charge: 3, rally_length: 1, rally_bonus: 0, points: 3, ref_id: null, reason: null })
+  assert.deepEqual({ ...a1.events[0], id: 0, created_at: 0 }, { id: 0, created_at: 0, player: 'Aleem', kind: 'miss', charge: 3, rally_length: 1, rally_bonus: 0, points: 3, ref_id: null, reason: null, note: null })
   assert.equal(a1.hearts.hearts, 2)
   assert.equal(Date.parse(a1.hearts.next_at), T0 + ms(30))
   checks += 3
@@ -402,7 +405,7 @@ try {
     week_start: '2026-11-23', aleem: 13 + 4 + 5 + 5, nurul: 7 + 1 + 3,
     aleem_misses: 3, nurul_misses: 2, same_brains: 1, longest_rally: 4,
     aleem_proven: 1, nurul_proven: 2, aleem_bluffs: 1, nurul_bluffs: 1, aleem_duels: 2, nurul_duels: 0,
-    hands: 0, tot: 0, best_chapteh: 0, hth: 0, agak: 0, cannot: 0, doodle: 0, draw: 0, sync: 0, best_golf: 0,
+    hands: 0, tot: 0, best_chapteh: 0, hth: 0, agak: 0, cannot: 0, doodle: 0, draw: 0, sync: 0, best_golf: 0, ttl: 0, story: 0, best_tower: 0, aleem_solo: 0, nurul_solo: 0, aleem_comeback: 0, nurul_comeback: 0,
   })
   checks++
 
@@ -498,10 +501,10 @@ try {
   const board3 = (await db.query('select * from public.our_misses_weeks()')).rows[0]
   assert.deepEqual({ ...board3, week_start: board3.week_start.toISOString().slice(0, 10) }, {
     week_start: '2026-11-23',
-    aleem: 27 + 2 + 1 + 5 + 2 + 5 + 12, nurul: 11 + 3 + 2 + 12,
+    aleem: 27 + 2 + 1 + 5 + 2 + 5 + 12 + 1, nurul: 11 + 3 + 2 + 12 + 1,
     aleem_misses: 5, nurul_misses: 2, same_brains: 1, longest_rally: 4,
     aleem_proven: 1, nurul_proven: 2, aleem_bluffs: 1, nurul_bluffs: 1, aleem_duels: 3, nurul_duels: 0,
-    hands: 8, tot: 4, best_chapteh: 40, hth: 0, agak: 0, cannot: 0, doodle: 0, draw: 0, sync: 0, best_golf: 0,
+    hands: 8, tot: 4, best_chapteh: 40, hth: 0, agak: 0, cannot: 0, doodle: 0, draw: 0, sync: 0, best_golf: 0, ttl: 0, story: 0, best_tower: 0, aleem_solo: 0, nurul_solo: 0, aleem_comeback: 0, nurul_comeback: 0,
   })
   checks++
 
@@ -624,7 +627,7 @@ try {
   const board4 = (await db.query('select * from public.our_misses_weeks()')).rows[0]
   assert.deepEqual(
     [board4.aleem, board4.nurul, board4.aleem_duels, board4.nurul_duels, board4.hth, board4.agak, board4.cannot],
-    [54 + 2 + 4 + 5 + 12, 28 + 2 + 4 + 12, 4, 0, 4, 8, 24],
+    [54 + 2 + 4 + 5 + 12 + 3, 28 + 2 + 4 + 12 + 3, 4, 0, 4, 8, 24],
   )
   checks++
 
@@ -723,6 +726,210 @@ try {
   assert.deepEqual([board5.doodle, board5.draw, board5.sync, board5.best_golf], [4, 10, 16, 3])
   checks++
 
+  // ---- Batch 3: Two Truths & a Lie ---------------------------------------------------------
+  const T11 = T10 + 60 * 60_000 // Sunday 14:00
+  await as('authenticated', ALEEM)
+  await at(T11)
+  assert.deepEqual((await rpc('our_misses_ttl_today')).today, { day: '2026-11-29', revealed: false, Aleem: null, Nurul: null })
+  await fails('select public.our_misses_ttl_guess(0)', [], 'P0001') // nobody has written yet
+  await fails('select public.our_misses_ttl_write($1, 0)', [JSON.stringify(['a', 'b'])], '22023')
+  await fails('select public.our_misses_ttl_write($1, 0)', [JSON.stringify(['a', 'b', 'x'.repeat(101)])], '22023')
+  await fails('select public.our_misses_ttl_write($1, 3)', [JSON.stringify(['a', 'b', 'c'])], '22023')
+  const ttlMine = await rpc('our_misses_ttl_write', JSON.stringify(['  I had laksa  ', 'I ran 5km', 'I saw an otter']), 1)
+  assert.deepEqual(ttlMine.today.Aleem, { statements: ['I had laksa', 'I ran 5km', 'I saw an otter'], lie: 1, guess: null })
+  await fails('select public.our_misses_ttl_write($1, 0)', [JSON.stringify(['a', 'b', 'c'])], 'P0001') // once a day
+  await fails('select public.our_misses_ttl_guess(0)', [], 'P0001') // she hasn't written
+  await as('authenticated', NURUL)
+  assert.deepEqual((await rpc('our_misses_ttl_today')).today.Aleem, { written: true }, 'His three stay hidden until hers are in.')
+  const ttlHers = await rpc('our_misses_ttl_write', JSON.stringify(['I napped', 'I bought flowers', 'I cooked']), 0)
+  assert.deepEqual(ttlHers.today.Aleem, { statements: ['I had laksa', 'I ran 5km', 'I saw an otter'], guessed: false }, 'No peeking at his lie.')
+  await fails('select public.our_misses_ttl_guess(3)', [], '22023')
+  assert.equal((await rpc('our_misses_ttl_guess', 1)).today.revealed, false)
+  await fails('select public.our_misses_ttl_guess(2)', [], 'P0001') // one guess
+  await as('authenticated', ALEEM)
+  assert.deepEqual((await rpc('our_misses_ttl_today')).today.Nurul, { statements: ['I napped', 'I bought flowers', 'I cooked'], guessed: true })
+  const ttlDone = await rpc('our_misses_ttl_guess', 2)
+  assert.deepEqual([ttlDone.today.revealed, ttlDone.today.Nurul.lie, ttlDone.today.Nurul.guess], [true, 0, 1])
+  // She spotted his lie (+2) and he missed hers (+1 to her for fooling him); he gets nothing.
+  assert.deepEqual((await eventsOf('ttl')).map((e) => [e.player, e.points]), [['Nurul', 3]])
+  checks += 17
+
+  // ---- Batch 3: Pair Up, Quick Draw and Toast Tower (versus) --------------------------------
+  const vsRound = async (game, offsetMin, early, late, aleemSays, nurulSays) => {
+    await as('authenticated', ALEEM)
+    await at(T11 + offsetMin * 60_000)
+    const g = await rpc('our_misses_duel_start', game)
+    await at(T11 + offsetMin * 60_000 + 4_000 + early)
+    await fails('select public.our_misses_duel_finish($1, 10, false)', [g.id], '22023')
+    await at(T11 + offsetMin * 60_000 + 4_000 + late)
+    await rpc('our_misses_duel_finish', g.id, aleemSays, false)
+    await as('authenticated', NURUL)
+    return rpc('our_misses_duel_finish', g.id, nurulSays, false)
+  }
+  const pairs = await vsRound('pairs', 5, 2_000, 40_000, 470, 650)
+  assert.deepEqual([pairs.game, pairs.nurul_score, pairs.winner], ['pairs', 600, 'Nurul'])
+  const quick = await vsRound('quick', 10, 20_000, 30_000, 1_700, 1_950)
+  assert.deepEqual([quick.nurul_score, quick.winner], [1_950, 'Nurul'])
+  const tower = await vsRound('tower', 15, 1_000, 20_000, 23, 17)
+  assert.deepEqual([tower.winner, tower.points], ['Aleem', 0], 'Sunday’s +5 went to Kopi Rush.')
+  checks += 9
+
+  // ---- Batch 3: Our Story (together, line by line) ------------------------------------------
+  await as('authenticated', ALEEM)
+  await at(T11 + 20 * 60_000)
+  const story = await rpc('our_misses_duel_start', 'story') // Aleem accepted, so Nurul writes first
+  const lineAs = async (who, n, line) => { await as('authenticated', who); return rpc('our_misses_story_add', story.id, n, line) }
+  await as('authenticated', NURUL)
+  await fails("select public.our_misses_story_add($1, 1, 'Too soon')", [story.id], 'P0001') // before the start
+  await at(T11 + 20 * 60_000 + 5_000)
+  await as('authenticated', ALEEM)
+  await fails("select public.our_misses_story_add($1, 1, 'Me first')", [story.id], 'P0001') // she sent the challenge
+  assert.equal((await lineAs(NURUL, 1, 'We missed the last train, so we walked.')).length, 1)
+  await fails("select public.our_misses_story_add($1, 2, 'Again')", [story.id], 'P0001')
+  assert.deepEqual((await lineAs(ALEEM, 2, '   ')).at(-1), { n: 2, player: 'Aleem', line: null }, 'A blank line is a pass.')
+  await as('authenticated', NURUL)
+  await fails('select public.our_misses_story_add($1, 3, $2)', [story.id, 'x'.repeat(121)], '22023')
+  await lineAs(NURUL, 3, 'Past the hawker centre, still open.')
+  await lineAs(ALEEM, 4, 'Two plates of chicken rice later…')
+  await lineAs(NURUL, 5, 'we forgot we missed the train at all.')
+  assert.equal((await rpc('our_misses_story_get', story.id)).length, 5)
+  await fails('select public.our_misses_duel_finish($1, 0, false)', [story.id], '22023') // still writing
+  await at(T11 + 20 * 60_000 + 4_000 + 121_000)
+  await fails("select public.our_misses_story_add($1, 6, 'The end')", [story.id], 'P0001') // time's up
+  await rpc('our_misses_duel_finish', story.id, 999, false)
+  await as('authenticated', ALEEM)
+  const storyDone = await rpc('our_misses_duel_finish', story.id, 0, false)
+  assert.deepEqual([storyDone.winner, storyDone.aleem_score, storyDone.nurul_score], ['tie', 4, 4], 'Counted from the lines, not the phones.')
+  // 4 lines written = +2 each.
+  assert.deepEqual((await eventsOf('story')).map((e) => [e.player, e.points]), [['Aleem', 2], ['Nurul', 2]])
+  const stories = await rpc('our_misses_story_album', 5)
+  assert.deepEqual([stories.length, stories[0].seed, stories[0].lines.length, stories[0].day], [1, story.seed, 5, '2026-11-29'])
+  checks += 14
+
+  const board6 = (await db.query('select * from public.our_misses_weeks()')).rows[0]
+  assert.deepEqual([board6.ttl, board6.story, board6.best_tower], [3, 4, 23])
+  checks++
+
+  // ---- Dailies pay +1 for doing your part, whoever else turns up ---------------------------
+  const daily = (await db.query("select player, note, points from public.our_misses_events where kind = 'daily' order by id")).rows
+  assert.deepEqual(daily.map((e) => `${e.player} ${e.note} ${e.points}`), [
+    'Aleem tot 1', 'Nurul tot 1', 'Aleem hth 1', 'Nurul hth 1', 'Aleem agak 1', 'Nurul agak 1',
+    'Aleem doodle 1', 'Nurul doodle 1', 'Aleem ttl 1', 'Nurul ttl 1',
+  ])
+  checks++
+
+  // ---- Solo games: one go each, points at once, a little extra for the better score ----------
+  const D1 = Date.parse('2026-11-30T04:00:00Z') // Monday 12:00, a fresh season: Kopi Rush and Pour-off
+  await as('authenticated', ALEEM)
+  await at(D1)
+  const soloNone = await rpc('our_misses_solo_today')
+  assert.deepEqual(soloNone.games, [{ game: 'kopi', Aleem: null, Nurul: null }, { game: 'pour', Aleem: null, Nurul: null }])
+  await fails("select public.our_misses_solo_start('tower')", [], 'P0001') // tomorrow's
+  await fails("select public.our_misses_solo_start('tug')", [], 'P0001') // needs two
+  await fails("select public.our_misses_solo_finish('kopi', 5)", [], 'P0001') // never started
+  const soloStart = await rpc('our_misses_solo_start', 'kopi')
+  assert.ok(Number.isInteger(soloStart.seed) && soloStart.seed >= 0)
+  await at(D1 + 66_000)
+  await fails("select public.our_misses_solo_finish('kopi', 2001)", [], '22023')
+  const soloMine = (await rpc('our_misses_solo_finish', 'kopi', 9, false)).games[0]
+  assert.deepEqual(soloMine.Aleem, { finished: true, score: 9, points: 4, tries: 1 })
+  await fails("select public.our_misses_solo_start('kopi')", [], 'P0001') // one go a day
+  await as('authenticated', NURUL)
+  assert.deepEqual((await rpc('our_misses_solo_today')).games[0].Aleem, { played: true }, 'His score stays hidden until hers is in.')
+  assert.equal((await rpc('our_misses_solo_start', 'kopi')).seed, soloStart.seed, 'The same board for both.')
+  await at(D1 + 140_000)
+  const soloHers = (await rpc('our_misses_solo_finish', 'kopi', 55, false)).games[0]
+  assert.deepEqual([soloHers.Nurul.score, soloHers.Nurul.points, soloHers.Aleem], [40, 5, { finished: true, score: 9, points: 4 }])
+  const soloEvents = async () => (await db.query("select player, kind, points, note from public.our_misses_events where kind in ('solo', 'solo_win') order by id")).rows.map((e) => `${e.player} ${e.kind} ${e.points} ${e.note}`)
+  assert.deepEqual(await soloEvents(), ['Aleem solo 4 kopi', 'Nurul solo 5 kopi', 'Nurul solo_win 2 kopi'])
+  // A go that died can be started once more; Pour-off is timed here.
+  await as('authenticated', ALEEM)
+  await at(D1 + 600_000)
+  await rpc('our_misses_solo_start', 'pour')
+  await at(D1 + 700_000)
+  await rpc('our_misses_solo_start', 'pour')
+  await fails("select public.our_misses_solo_start('pour')", [], 'P0001')
+  await at(D1 + 700_000 + 45_000)
+  const poured = (await rpc('our_misses_solo_finish', 'pour', 6, true)).games[1].Aleem
+  assert.deepEqual([poured.score, poured.points, poured.tries], [100 + 180 - 45, 5, 2])
+  await as('authenticated', NURUL)
+  await rpc('our_misses_solo_start', 'pour')
+  await at(D1 + 700_000 + 50_000)
+  const tooFast = (await rpc('our_misses_solo_finish', 'pour', 6, true)).games[1].Nurul
+  assert.deepEqual([tooFast.score, tooFast.points], [0, 1], 'Solved in 5 seconds? Just the 1 for turning up.')
+  assert.deepEqual((await soloEvents()).slice(3), ['Aleem solo 5 pour', 'Nurul solo 1 pour', 'Aleem solo_win 2 pour'])
+  // Left too long.
+  const D2 = D1 + DAY // Tuesday: Toast Tower and Kiasu Quiz
+  await as('authenticated', ALEEM)
+  await at(D2)
+  await rpc('our_misses_solo_start', 'tower')
+  await at(D2 + 121_000)
+  await fails("select public.our_misses_solo_finish('tower', 9)", [], 'P0001')
+  await as(null)
+  const tiers = (await db.query("select our_misses_private.solo_points('tower', s) as p from unnest(array[0, 5, 6, 11, 16, 20, 21, 90]) s")).rows.map((r) => r.p)
+  assert.deepEqual(tiers, [1, 1, 2, 3, 4, 4, 5, 5])
+  checks += 11
+
+  // ---- Comeback missu: only for whoever is behind, and never past the other one --------------
+  const upTo = (await db.query("select our_misses_private.comeback_up_to(g, d::date) as n from (values (4, '2026-12-01'), (5, '2026-12-01'), (41, '2026-12-01'), (41, '2026-12-06'), (400, '2026-12-06')) x(g, d)")).rows.map((r) => r.n)
+  assert.deepEqual(upTo, [0, 2, 13, 21, 60], '30% of the gap, half on Sunday, 60 at most, nothing under 5.')
+  const give = async (player, n, time) => {
+    await as(null)
+    for (let i = 0; i < n; i++) await db.query("insert into public.our_misses_events (player, kind, charge, rally_length, points, created_at) values ($1, 'miss', 3, 1, 3, $2)", [player, new Date(time).toISOString()])
+  }
+  // Monday left Aleem on 11 and Nurul on 8; thirty more puts Nurul 27 ahead.
+  const C1 = D2 + 60 * 60_000
+  await give('Nurul', 10, C1 - 30 * 60_000)
+  await at(C1)
+  await as('authenticated', NURUL)
+  assert.deepEqual([(await rpc('our_misses_comeback_today')).behind, (await rpc('our_misses_comeback_today')).up_to], [0, 0])
+  await fails('select public.our_misses_comeback_start()', [], 'P0001') // she's ahead
+  await as('authenticated', ALEEM)
+  const behind = await rpc('our_misses_comeback_today')
+  assert.deepEqual([behind.behind, behind.up_to, behind.last_day, behind.mine], [27, 9, false, null])
+  await fails('select public.our_misses_comeback_finish(80)', [], 'P0001') // not started
+  for (let i = 0; i < 3; i++) await send(1)
+  assert.equal((await status()).hearts.Aleem.hearts, 0)
+  const begun = await rpc('our_misses_comeback_start')
+  assert.deepEqual([begun.behind, begun.up_to], [24, 8])
+  await at(C1 + 10_000)
+  await fails('select public.our_misses_comeback_finish(80)', [], '22023') // mid-hold
+  await at(C1 + 23_000)
+  await fails('select public.our_misses_comeback_finish(101)', [], '22023')
+  const back = await rpc('our_misses_comeback_finish', 75)
+  assert.deepEqual(back.mine, { finished: true, tries: 1, gap: 24, grip: 75, points: 6, second_wind: true })
+  assert.equal(back.behind, 18)
+  assert.equal((await status()).hearts.Aleem.hearts, 3, 'A strong grip is a second wind.')
+  await fails('select public.our_misses_comeback_start()', [], 'P0001') // once a day
+  // A weak grip wins back a little, and no hearts.
+  for (let i = 0; i < 3; i++) await send(1)
+  await at(C1 + DAY - 5 * 60_000)
+  await rpc('our_misses_comeback_start')
+  await at(C1 + DAY - 5 * 60_000 + 22_000)
+  const weak = await rpc('our_misses_comeback_finish', 40)
+  assert.deepEqual([weak.mine.gap, weak.mine.points, weak.mine.second_wind], [15, 2, false])
+  // If the gap closes while you're holding on, it can't carry you past.
+  const C3 = C1 + 2 * DAY
+  await at(C3)
+  await rpc('our_misses_comeback_start') // 13 behind
+  await give('Aleem', 4, C3 + 5_000)
+  await as('authenticated', ALEEM)
+  await at(C3 + 22_000)
+  const closed = await rpc('our_misses_comeback_finish', 100)
+  assert.deepEqual([closed.mine.points, closed.behind], [1, 0], 'Level, not ahead.')
+  // A comeback can't reach into the next season.
+  const C4 = Date.parse('2026-12-06T15:59:45Z') // Sunday 23:59:45
+  await give('Nurul', 10, C4 - 60_000)
+  await as('authenticated', ALEEM)
+  await at(C4)
+  assert.deepEqual([(await rpc('our_misses_comeback_today')).up_to, (await rpc('our_misses_comeback_start')).behind], [15, 30])
+  await at(C4 + 25_000)
+  await fails('select public.our_misses_comeback_finish(90)', [], 'P0001')
+  assert.deepEqual((await eventsOf('comeback')).map((e) => [e.player, e.points]), [['Aleem', 6], ['Aleem', 2], ['Aleem', 1]])
+  const board7 = (await db.query('select * from public.our_misses_weeks()')).rows.find((w) => w.week_start.toISOString().startsWith('2026-11-30'))
+  assert.deepEqual([board7.aleem_solo, board7.nurul_solo, board7.aleem_comeback, board7.nurul_comeback], [11, 8, 9, 0])
+  checks += 15
+
   // Claims and duels are only reachable through the functions.
   await fails('select * from our_misses_private.prove')
   await fails('select * from our_misses_private.duels')
@@ -748,6 +955,20 @@ try {
   for (const sql of batch2) await fails(sql)
   await as('authenticated', ALEEM)
   for (const table of ['doodle', 'chope']) await fails(`select * from our_misses_private.${table}`)
+  for (const table of ['ttl', 'story']) await fails(`select * from our_misses_private.${table}`)
+  const batch3 = ['select public.our_misses_ttl_today()', `select public.our_misses_ttl_write('["a","b","c"]', 0)`, 'select public.our_misses_ttl_guess(0)', "select public.our_misses_story_add(1, 1, 'hi')", 'select public.our_misses_story_get(1)', 'select public.our_misses_story_album(5)']
+  await as('anon')
+  for (const sql of batch3) await fails(sql)
+  for (const table of ['ttl', 'story']) await fails(`select * from our_misses_private.${table}`)
+  await as('authenticated', OUTSIDER)
+  for (const sql of batch3) await fails(sql)
+  const alone = ['select public.our_misses_solo_today()', "select public.our_misses_solo_start('kopi')", "select public.our_misses_solo_finish('kopi', 1)", 'select public.our_misses_comeback_today()', 'select public.our_misses_comeback_start()', 'select public.our_misses_comeback_finish(50)']
+  for (const sql of alone) await fails(sql)
+  await as('anon')
+  for (const sql of alone) await fails(sql)
+  await as('authenticated', ALEEM)
+  for (const table of ['solo', 'comeback']) await fails(`select * from our_misses_private.${table}`)
+  await fails("select our_misses_private.showed_up('Aleem', 'hth', now())") // no free points
 
   console.log(`SQL checks passed: ${checks}`)
 } finally {

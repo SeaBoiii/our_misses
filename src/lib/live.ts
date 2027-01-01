@@ -2,10 +2,12 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { RealtimeChannel } from '@supabase/supabase-js'
 import type { Backend, Signal } from './backend'
 import type { ChopeMoveRow } from '../game/batch2'
+import type { StoryLine } from '../game/batch3'
 import type { Lineups } from '../game/lineup'
 import {
-  NoHeartsError, type AgakStatus, type DoodleDay, type DoodleStatus, type Duel, type HthDay, type HthStatus, type MissEvent, type Player, type ProveStart,
-  type ProveStatus, type ReasonCount, type SendResult, type SpsState, type Status, type TotDay, type TotStatus, type WeekTotal,
+  NoHeartsError, type AgakStatus, type ComebackStart, type ComebackStatus, type DoodleDay, type DoodleStatus, type Duel, type HthDay, type HthStatus, type MissEvent, type Player, type ProveStart,
+  type ProveStatus, type ReasonCount, type SendResult, type SoloStart, type SoloStatus, type SpsState, type Status, type StoryRecord, type TotDay, type TotStatus,
+  type TtlStatus, type WeekTotal,
 } from '../game/rules'
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
@@ -84,6 +86,18 @@ export async function liveBackend(): Promise<Backend> {
     doodleAlbum: () => call<DoodleDay[]>('our_misses_doodle_album', { p_limit: 30 }),
     chopeMove: (id, n, kind, stool) => call<ChopeMoveRow[]>('our_misses_chope_move', { p_id: id, p_n: n, p_kind: kind, p_stool: stool }),
     chopeGet: (id) => call<ChopeMoveRow[]>('our_misses_chope_get', { p_id: id }),
+    ttlToday: () => call<TtlStatus>('our_misses_ttl_today'),
+    ttlWrite: (statements, lie) => call<TtlStatus>('our_misses_ttl_write', { p_statements: statements, p_lie: lie }),
+    ttlGuess: (guess) => call<TtlStatus>('our_misses_ttl_guess', { p_guess: guess }),
+    storyAdd: (id, n, line) => call<StoryLine[]>('our_misses_story_add', { p_id: id, p_n: n, p_line: line }),
+    storyGet: (id) => call<StoryLine[]>('our_misses_story_get', { p_id: id }),
+    storyAlbum: () => call<StoryRecord[]>('our_misses_story_album', { p_limit: 20 }),
+    soloToday: () => call<SoloStatus>('our_misses_solo_today'),
+    soloStart: (game) => call<SoloStart>('our_misses_solo_start', { p_game: game }),
+    soloFinish: (game, score, solved = false) => call<SoloStatus>('our_misses_solo_finish', { p_game: game, p_score: Math.round(score), p_solved: solved }),
+    comebackToday: () => call<ComebackStatus>('our_misses_comeback_today'),
+    comebackStart: () => call<ComebackStart>('our_misses_comeback_start'),
+    comebackFinish: (grip) => call<ComebackStatus>('our_misses_comeback_finish', { p_grip: grip }),
     proveToday: () => call<ProveStatus>('our_misses_prove_today'),
     proveStart: (level) => call<ProveStart>('our_misses_prove_start', { p_level: level }),
     proveFinish: (score) => call<ProveStatus>('our_misses_prove_finish', { p_score: score }),

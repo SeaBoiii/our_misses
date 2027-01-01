@@ -1,9 +1,11 @@
 import type { ChopeMoveRow, Stroke } from '../game/batch2'
+import type { StoryLine } from '../game/batch3'
 import type { Lineups } from '../game/lineup'
+import type { SoloGame } from '../game/solo'
 import type { Zone } from '../game/more'
 import type {
-  AgakStatus, DoodleDay, DoodleStatus, Duel, HthDay, HthStatus, MissEvent, Player, ProveStart, ProveStatus, ReasonCount, SendResult, SpsState, SpsThrow,
-  Status, TotDay, TotStatus, VsGame, WeekTotal,
+  AgakStatus, ComebackStart, ComebackStatus, DoodleDay, DoodleStatus, Duel, HthDay, HthStatus, MissEvent, Player, ProveStart, ProveStatus, ReasonCount, SendResult, SpsState, SpsThrow,
+  SoloStart, SoloStatus, Status, StoryRecord, TotDay, TotStatus, TtlStatus, VsGame, WeekTotal,
 } from '../game/rules'
 
 /** Messages the two phones pass each other directly (not stored). */
@@ -33,6 +35,12 @@ export type Signal =
   | { type: 'draw_pass'; card: number }
   /** In Sync: I hit beat `beat`. */
   | { type: 'sync_hit'; beat: number }
+  /** Two Truths & a Lie: I wrote mine, or guessed. */
+  | { type: 'ttl_moved' }
+  /** Quick Draw: my time for a round (a false start counts 1000 ms). */
+  | { type: 'quick'; round: number; ms: number }
+  /** Our Story: line `n` is in the database; fetch it. */
+  | { type: 'story_moved'; n: number }
   | { type: 'duel_invite'; game: VsGame }
   | { type: 'duel_decline' }
   | { type: 'duel_cancel' }
@@ -81,6 +89,21 @@ export interface Backend {
   /** Chope Wars: make move `n` (it must be your turn); returns every move so far. */
   chopeMove(id: number, n: number, kind: 'place' | 'swap', stool: number): Promise<ChopeMoveRow[]>
   chopeGet(id: number): Promise<ChopeMoveRow[]>
+  ttlToday(): Promise<TtlStatus>
+  ttlWrite(statements: string[], lie: number): Promise<TtlStatus>
+  ttlGuess(guess: number): Promise<TtlStatus>
+  /** Our Story: write line `n` (empty to pass); it must be your turn. Returns every line so far. */
+  storyAdd(id: number, n: number, line: string): Promise<StoryLine[]>
+  storyGet(id: number): Promise<StoryLine[]>
+  storyAlbum(): Promise<StoryRecord[]>
+  /** Solo games: one go a day at each of today's two. */
+  soloToday(): Promise<SoloStatus>
+  soloStart(game: SoloGame): Promise<SoloStart>
+  soloFinish(game: SoloGame, score: number, solved?: boolean): Promise<SoloStatus>
+  /** Comeback missu: for whoever is behind, once a day. */
+  comebackToday(): Promise<ComebackStatus>
+  comebackStart(): Promise<ComebackStart>
+  comebackFinish(grip: number): Promise<ComebackStatus>
   proveToday(): Promise<ProveStatus>
   proveStart(level: number): Promise<ProveStart>
   proveFinish(score: number): Promise<ProveStatus>

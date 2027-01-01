@@ -136,7 +136,7 @@ export function AgakAgak({ backend, me, partner, refresh, onBack, onChange, toas
     body = (
       <div className="card stack agak-card">
         <p className="tot-step">You’re today’s Psychic 🔮</p>
-        <p className="muted small">Only you can see where the target is. Give {partner} one clue that sits about there on this spectrum.</p>
+        <p className="muted small">Only you can see where the target is. Give {partner} one clue that sits about there on this spectrum. That’s +1 for you straight away.</p>
         <Dial left={left} right={right} target={target} needle={null} />
         <input className="field" value={clue} maxLength={CLUE_MAX} onChange={(e) => setClue(e.target.value)} placeholder="One clue…" aria-label="Your clue" data-testid="agak-clue" />
         <button className="pill" disabled={busy || !clue.trim()} onClick={() => void act(() => backend.agakClue(clue), () => setClue(''))} data-testid="agak-send">Send my clue</button>

@@ -99,7 +99,7 @@ export function HeartToHeart({ backend, me, partner, refresh, onBack, onChange, 
                 <span className="muted small">{draft.length}/{HTH_MAX}</span>
                 <button className="pill small-pill" onClick={() => void send()} disabled={busy || !draft.trim()} data-testid="hth-send">Share my answer</button>
               </div>
-              <p className="muted small">{theirEntry ? `${partner} has already answered. ` : ''}You’ll see each other’s answers once you’ve both written one, and it’s +{HTH_POINTS} misses each.</p>
+              <p className="muted small">{theirEntry ? `${partner} has already answered. ` : ''}You’ll see each other’s answers once you’ve both written one, and it’s +{HTH_POINTS} misses each. You get +1 for answering, either way.</p>
             </>
           ) : today!.revealed ? (
             <div data-testid="hth-reveal">

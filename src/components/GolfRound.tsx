@@ -3,14 +3,14 @@ import { ballSVG, cupSVG, holeSVG, moverSVG, S, trainSVG } from '../golf/art.js'
 import * as G from '../golf/engine.js'
 import { GOLF_HOLES, golfCourse, golfScore } from '../game/batch2'
 import type { Duel } from '../game/rules'
-import type { DuelApi } from '../lib/useDuel'
+import type { RoundApi } from '../lib/useDuel'
 import { sfx } from '../lib/sound'
 
 /** World units of pull-back for a full-power putt (from Marina Mini Golf). */
 const DRAG_FULL = 24
 
 /** Marina Mini Golf: the same 3 holes on both phones. Drag back from anywhere like a catapult, let go to putt. */
-export function GolfRound({ duel, game, demo = false }: { duel: DuelApi; game: Duel; demo?: boolean }) {
+export function GolfRound({ duel, game, demo = false }: { duel: RoundApi; game: Pick<Duel, 'seed'>; demo?: boolean }) {
   const course = useMemo(() => golfCourse(game.seed), [game.seed])
   const sRef = useRef<G.GolfState | null>(null)
   sRef.current ??= G.newGame({ course, holes: GOLF_HOLES })
@@ -189,9 +189,9 @@ export function GolfRound({ duel, game, demo = false }: { duel: DuelApi; game: D
         {banner && <p className="golf-banner" data-testid="golf-banner"><b>{banner.name}</b> {banner.line}</p>}
       </div>
       <p className="muted small">{h.blurb} Drag back from anywhere and let go to putt.</p>
-      <p className="race-them" data-testid="golf-them">
+      {!duel.solo && <p className="race-them" data-testid="golf-them">
         {duel.partner}: {theirs ? `hole ${theirs.hole}${theirs.done ? ' · finished!' : ` · ${theirs.strokes} stroke${theirs.strokes === 1 ? '' : 's'}`}` : 'teeing off…'}
-      </p>
+      </p>}
     </div>
   )
 }

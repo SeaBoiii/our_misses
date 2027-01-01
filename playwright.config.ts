@@ -16,11 +16,11 @@ export default defineConfig({
   timeout: 60_000,
   reporter: [['list']],
   projects: [
-    { name: 'demo', testMatch: /(demo|more|batch1|batch2).spec.ts/, use: { ...browser, baseURL: 'http://127.0.0.1:4179' } },
-    { name: 'live-mock', testMatch: 'live.spec.ts', use: { ...browser, baseURL: 'http://127.0.0.1:4180' } },
+    { name: 'demo', testMatch: /(demo|more|batch1|batch2|batch3|solo).spec.ts/, use: { ...browser, baseURL: 'http://127.0.0.1:4279' } },
+    { name: 'live-mock', testMatch: 'live.spec.ts', use: { ...browser, baseURL: 'http://127.0.0.1:4280' } },
   ],
   webServer: [
-    { command: 'npx vite preview --host 127.0.0.1 --port 4179 --strictPort', url: 'http://127.0.0.1:4179', reuseExistingServer: !process.env.CI },
-    { command: 'npx vite preview --host 127.0.0.1 --outDir dist-live --port 4180 --strictPort', url: 'http://127.0.0.1:4180', reuseExistingServer: !process.env.CI },
+    { command: 'npx vite preview --host 127.0.0.1 --port 4279 --strictPort', url: 'http://127.0.0.1:4279', reuseExistingServer: !process.env.CI },
+    { command: 'npx vite preview --host 127.0.0.1 --outDir dist-live --port 4280 --strictPort', url: 'http://127.0.0.1:4280', reuseExistingServer: !process.env.CI },
   ],
 })

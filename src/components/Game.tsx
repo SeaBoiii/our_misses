@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { Backend, Change, Signal } from '../lib/backend'
 import { hthOfDay } from '../game/batch1'
+import { COMEBACK_MIN_GAP, comebackUpTo } from '../game/comeback'
 import { doodleOfDay } from '../game/batch2'
 import { PROVE_LEVELS } from '../game/catch'
 import { dailyOn, playOn, previousDay, type Lineup, type Lineups } from '../game/lineup'
 import { HANDS_DAILY_CAP, reasonOf, REASONS, TAG_WINDOW_MS, totOfDay } from '../game/more'
+import { SOLO_TIERS, type SoloGame } from '../game/solo'
 import { VS_GAMES } from '../game/vsGames'
 import {
   dayKey, history as buildHistory, liveHearts, NoHeartsError, partnerOf, rallyState, seasons, totals, WEEK_MS, weekKey,
   weekStartMs, weekTotalsFrom, emptyWeek,
-  type AgakStatus, type DoodleStatus, type HthStatus, type MissEvent, type Player, type ProveStatus, type ReasonCount, type Status, type TotStatus,
+  type AgakStatus, type ComebackStatus, type DoodleStatus, type SoloStatus, type HthStatus, type StoryRecord, type TtlStatus, type MissEvent, type Player, type ProveStatus, type ReasonCount, type Status, type TotStatus,
   type WeekTotal,
 } from '../game/rules'
 import type { DailyGame } from '../game/lineup'
@@ -18,7 +20,9 @@ import { isMuted, setMuted, sfx } from '../lib/sound'
 import { useDuel } from '../lib/useDuel'
 import { useHands } from '../lib/useHands'
 import { AgakAgak } from './AgakAgak'
+import { Comeback } from './Comeback'
 import { DoodleDay } from './DoodleDay'
+import { TwoTruths } from './TwoTruths'
 import { DuelOverlay } from './Duel'
 import { HeartToHeart } from './HeartToHeart'
 import { History } from './History'
@@ -27,15 +31,19 @@ import { InstallCard } from './Install'
 import { MissButton } from './MissButton'
 import { ProveIt } from './ProveIt'
 import { Rope } from './Rope'
+import { SoloRound } from './SoloRound'
 import { ThisOrThat } from './ThisOrThat'
 
-type View = 'rope' | 'history' | 'prove' | 'tot' | 'hth' | 'agak' | 'doodle'
-const VIEWS = ['history', 'prove', 'tot', 'hth', 'agak', 'doodle'] as const
+type View = 'rope' | 'history' | 'prove' | 'tot' | 'hth' | 'agak' | 'doodle' | 'ttl' | 'comeback' | `solo-${SoloGame}`
+const VIEWS: readonly string[] = ['history', 'prove', 'tot', 'hth', 'agak', 'doodle', 'ttl', 'comeback', ...Object.keys(SOLO_TIERS).map((g) => `solo-${g}`)]
 const DAILY_NAME: Record<DailyGame, string> = {
-  prove: '🔍 Prove It', tot: '🤔 This or That', hth: '💬 Heart to Heart', agak: '🎯 Agak Agak', doodle: '✏️ Doodle Day',
+  prove: '🔍 Prove It', tot: '🤔 This or That', hth: '💬 Heart to Heart', agak: '🎯 Agak Agak', doodle: '✏️ Doodle Day', ttl: '🤥 Two Truths & a Lie',
 }
 const AGAK_VERDICT: Record<number, string> = { 4: 'bullseye! +4 each', 3: 'so close! +3 each', 2: 'agak agak, +2 each', 0: 'way off this time' }
-const viewFromHash = (): View => (VIEWS as readonly string[]).includes(location.hash.slice(1)) ? (location.hash.slice(1) as View) : 'rope'
+const viewFromHash = (): View => VIEWS.includes(location.hash.slice(1)) ? (location.hash.slice(1) as View) : 'rope'
+/** What a 'daily' point was for, in the feed. */
+const DID: Record<string, string> = { tot: 'answered This or That', hth: 'answered Heart to Heart', agak: 'gave the Agak Agak clue', doodle: 'drew today’s doodle', ttl: 'wrote three things' }
+const gameName = (note?: string | null) => (note && note in VS_GAMES ? VS_GAMES[note as keyof typeof VS_GAMES].name : 'a solo game')
 
 interface Toast { id: number; text: string; tone?: 'love' | 'warn' }
 interface Flight { id: number; from: DOMRect; to: DOMRect; size: number; tone: 'out' | 'in' }
@@ -82,6 +90,12 @@ export function Game({ backend, onLeave }: { backend: Backend; onLeave(): void }
   const [agakRefresh, setAgakRefresh] = useState(0)
   const [doodle, setDoodle] = useState<DoodleStatus | null>(null)
   const [doodleRefresh, setDoodleRefresh] = useState(0)
+  const [ttl, setTtl] = useState<TtlStatus | null>(null)
+  const [ttlRefresh, setTtlRefresh] = useState(0)
+  const [stories, setStories] = useState<StoryRecord[]>([])
+  const [solo, setSolo] = useState<SoloStatus | null>(null)
+  const [soloRefresh, setSoloRefresh] = useState(0)
+  const [comeback, setComeback] = useState<ComebackStatus | null>(null)
   const [reasons, setReasons] = useState<ReasonCount[]>([])
   /** Today's rotation (null until loaded, or if it can't be: then everything shows and the database decides). */
   const [lineups, setLineups] = useState<Lineups | null>(null)
@@ -126,7 +140,7 @@ export function Game({ backend, onLeave }: { backend: Backend; onLeave(): void }
     try {
       const s = await backend.status()
       const serverNow = Date.parse(s.now)
-      const [ev, wk, pv, tt, lu, ht, ag, dd] = await Promise.all([
+      const [ev, wk, pv, tt, lu, ht, ag, dd, tl, so, cb] = await Promise.all([
         backend.weekEvents(new Date(weekStartMs(serverNow)).toISOString()),
         backend.weeks(),
         backend.proveToday().catch(() => null),
@@ -135,11 +149,17 @@ export function Game({ backend, onLeave }: { backend: Backend; onLeave(): void }
         backend.hthToday().catch(() => null),
         backend.agakToday().catch(() => null),
         backend.doodleToday().catch(() => null),
+        backend.ttlToday().catch(() => null),
+        backend.soloToday().catch(() => null),
+        backend.comebackToday().catch(() => null),
       ])
       if (tt) setTot(tt)
       if (ht) setHth(ht)
       if (ag) setAgak(ag)
       if (dd) setDoodle(dd)
+      if (tl) setTtl(tl)
+      if (so) setSolo(so)
+      if (cb) setComeback(cb)
       setLineups(lu ?? null)
       lineupDay.current = dayKey(serverNow)
       known.current = new Set(ev.map((e) => e.id))
@@ -182,6 +202,22 @@ export function Game({ backend, onLeave }: { backend: Backend; onLeave(): void }
     if (e.kind === 'hth') { setHthRefresh((n) => n + 1); return }
     if (e.kind === 'agak') { setAgakRefresh((n) => n + 1); return }
     if (e.kind === 'doodle') { setDoodleRefresh((n) => n + 1); return }
+    if (e.kind === 'ttl') { setTtlRefresh((n) => n + 1); return }
+    if (e.kind === 'solo') {
+      setSoloRefresh((n) => n + 1)
+      if (e.player === partner) toast(`🕹️ ${partner} just played ${gameName(e.note)}`, 'love')
+      return
+    }
+    if (e.kind === 'solo_win') {
+      setSoloRefresh((n) => n + 1)
+      toast(e.player === me ? `🏅 You beat ${partner} at ${gameName(e.note)}! +${e.points}` : `🏅 ${partner} beat you at ${gameName(e.note)}`, 'love')
+      return
+    }
+    if (e.kind === 'comeback') {
+      setPull((p) => ({ by: e.player, n: (p?.n ?? 0) + 1 }))
+      if (e.player === partner) { sfx.receive(); toast(`🔥 ${partner} is making a comeback! +${e.points}`, 'warn'); refreshStatus() }
+      return
+    }
     if (e.kind !== 'miss') return
     if (e.player === me) return
     fly(avatarEl(partner), avatarEl(me), e.charge ?? 1, 'in')
@@ -211,6 +247,11 @@ export function Game({ backend, onLeave }: { backend: Backend; onLeave(): void }
     if (s.type === 'hth_answered') {
       toast(`💬 ${partner} answered Heart to Heart`, 'love')
       setHthRefresh((n) => n + 1)
+      return
+    }
+    if (s.type === 'ttl_moved') {
+      toast(`🤥 ${partner} made a move in Two Truths & a Lie`, 'love')
+      setTtlRefresh((n) => n + 1)
       return
     }
     if (s.type === 'doodle_drawn') {
@@ -243,6 +284,14 @@ export function Game({ backend, onLeave }: { backend: Backend; onLeave(): void }
     if (hthRefresh === 0) return
     backend.hthToday().then(setHth).catch(() => { /* keep the last one */ })
   }, [backend, hthRefresh])
+  useEffect(() => {
+    if (soloRefresh === 0) return
+    backend.soloToday().then(setSolo).catch(() => { /* keep the last one */ })
+  }, [backend, soloRefresh])
+  useEffect(() => {
+    if (ttlRefresh === 0) return
+    backend.ttlToday().then(setTtl).catch(() => { /* keep the last one */ })
+  }, [backend, ttlRefresh])
   useEffect(() => {
     if (doodleRefresh === 0) return
     backend.doodleToday().then(setDoodle).catch(() => { /* keep the last one */ })
@@ -291,7 +340,9 @@ export function Game({ backend, onLeave }: { backend: Backend; onLeave(): void }
     backend.reasons().then((r) => setReasons(r ?? [])).catch(() => { /* optional */ })
   }
   useEffect(() => {
-    if (view === 'history') backend.reasons().then((r) => setReasons(r ?? [])).catch(() => { /* optional */ })
+    if (view !== 'history') return
+    backend.reasons().then((r) => setReasons(r ?? [])).catch(() => { /* optional */ })
+    backend.storyAlbum().then((s) => setStories(s ?? [])).catch(() => { /* optional */ })
   }, [view, backend])
 
   const tagMiss = async (reason: number) => {
@@ -327,6 +378,7 @@ export function Game({ backend, onLeave }: { backend: Backend; onLeave(): void }
   const theirs = status ? liveHearts(status.hearts[partner], now) : { hearts: 0, nextAt: null }
   const sameBrains = events.filter((e) => e.kind === 'same_brain' && e.player === me).length
 
+  const onComeback = useCallback((s: ComebackStatus) => { setComeback(s); refreshStatus() }, [refreshStatus])
   const onHoldStart = () => {
     seenAtHold.current = Math.max(0, ...eventsRef.current.filter((e) => e.player === partner && e.kind === 'miss').map((e) => e.id))
     backend.noteHoldStart?.()
@@ -408,6 +460,23 @@ export function Game({ backend, onLeave }: { backend: Backend; onLeave(): void }
   const doodleLine = !doodle ? '…'
     : !myDoodle ? doodleOfDay(doodle.day).prompt
       : doodle.today.revealed ? 'doodles are in 💞' : `waiting for ${partner}`
+  const myTtl = ttl?.today[me] ?? null
+  const theirTtl = ttl?.today[partner] ?? null
+  const ttlLine = !ttl ? '…'
+    : !myTtl ? 'write three things, one a lie'
+      : ttl.today.revealed ? 'lies revealed 🤥'
+        : !theirTtl || theirTtl.written ? `waiting for ${partner}`
+          : myTtl.guess === null || myTtl.guess === undefined ? `spot ${partner}’s lie` : `waiting for ${partner}’s guess`
+  // How today's daily treats you when only one of you turns up.
+  const dailyPays = dailyOn(today, 'prove') ? `Prove It pays out even if ${partner} skips it`
+    : dailyOn(today, 'agak') ? 'one gives a clue, the other guesses whenever'
+      : '+1 for your part, more once you’ve both done it'
+  // Solo games and the comeback, from the live score (so the gap is always the one on the rope).
+  const soloLeft = solo?.games.filter((g) => !g[me]?.finished).length ?? 0
+  const gap = score[partner] - score[me]
+  const comebackUsed = comeback?.day === dayKey(now) && comeback.mine?.finished ? comeback.mine : null
+  const lastDay = new Date(now + 8 * 3_600_000).getUTCDay() === 0
+  const canComeBack = Boolean(comeback) && !comebackUsed && gap >= COMEBACK_MIN_GAP
   const round = agak?.today ?? null
   const agakLine = !agak ? '…' : !round ? 'resting today'
     : round.needle !== null ? AGAK_VERDICT[round.score ?? 0]
@@ -444,13 +513,16 @@ export function Game({ backend, onLeave }: { backend: Backend; onLeave(): void }
         </div>
       )}
 
-      {view === 'history' ? <History data={board} me={me} reasons={reasons} onBack={closeView} />
+      {view === 'history' ? <History data={board} me={me} reasons={reasons} stories={stories} onBack={closeView} />
         : view === 'prove' ? <ProveIt backend={backend} me={me} partner={partner} refresh={proveRefresh} onBack={closeView} onChange={setProve} toast={toast} onToday={dailyOn(today, 'prove')} />
           : view === 'tot' ? <ThisOrThat backend={backend} me={me} partner={partner} refresh={totRefresh} onBack={closeView} onChange={setTot} toast={toast} onToday={dailyOn(today, 'tot')} />
             : view === 'hth' ? <HeartToHeart backend={backend} me={me} partner={partner} refresh={hthRefresh} onBack={closeView} onChange={setHth} toast={toast} onToday={dailyOn(today, 'hth')} />
               : view === 'agak' ? <AgakAgak backend={backend} me={me} partner={partner} refresh={agakRefresh} onBack={closeView} onChange={setAgak} toast={toast} onToday={dailyOn(today, 'agak')} />
                 : view === 'doodle' ? <DoodleDay backend={backend} me={me} partner={partner} refresh={doodleRefresh} onBack={closeView} onChange={setDoodle} toast={toast} onToday={dailyOn(today, 'doodle')} />
-                  : <>
+                  : view === 'ttl' ? <TwoTruths backend={backend} me={me} partner={partner} refresh={ttlRefresh} onBack={closeView} onChange={setTtl} toast={toast} onToday={dailyOn(today, 'ttl')} />
+                    : view === 'comeback' ? <Comeback backend={backend} me={me} partner={partner} score={score} hearts={mine.hearts} onBack={closeView} onDone={onComeback} toast={toast} />
+                      : view.startsWith('solo-') ? <SoloRound key={view} backend={backend} game={view.slice(5) as SoloGame} me={me} partner={partner} refresh={soloRefresh} onBack={closeView} onChange={setSolo} toast={toast} />
+                        : <>
       {winnerLine && <button className="banner" onClick={openHistory}>{winnerLine} <span aria-hidden="true">›</span></button>}
 
       <section className="card board" aria-label="This week's tug of war">
@@ -473,6 +545,20 @@ export function Game({ backend, onLeave }: { backend: Backend; onLeave(): void }
           <span className="counter-split">Aleem {board.allTime.Aleem.toLocaleString('en-SG')} · Nurul {board.allTime.Nurul.toLocaleString('en-SG')}</span>
         </p>
       </section>
+
+      {canComeBack && (
+        <button className="comeback" onClick={() => open('comeback')} data-testid="open-comeback">
+          <span className="comeback-icon" aria-hidden="true">🔥</span>
+          <span className="comeback-text">
+            <b>Comeback missu</b>
+            <small>{gap} behind. Hold on for 20 seconds and win back up to {comebackUpTo(gap, lastDay)}{lastDay ? '. Last day, so it’s worth more' : ''}.</small>
+          </span>
+          <span aria-hidden="true">›</span>
+        </button>
+      )}
+      {comebackUsed && gap > 0 && (
+        <p className="comeback-used" data-testid="comeback-used">🔥 You won back {comebackUsed.points} today{comebackUsed.second_wind ? ' and got a second wind' : ''}. Another go tomorrow.</p>
+      )}
 
       <div className="status-row">
         <span className={`presence ${here.includes(partner) ? 'on' : ''}`}>
@@ -523,6 +609,23 @@ export function Game({ backend, onLeave }: { backend: Backend; onLeave(): void }
 
       <section className="card today" aria-label="Today">
         <h2>Today <small>new games every day</small></h2>
+        {solo && solo.games.length > 0 && (
+          <>
+            <p className="today-sub">Just you <small>{soloLeft > 0 ? `any time, no need for ${partner}` : 'all done for today ✓'}</small></p>
+            <div className="today-grid" data-testid="solo-games">
+              {solo.games.map((g) => (
+                <button key={g.game} className={`today-btn ${g[me]?.finished ? 'done' : ''}`} onClick={() => open(`solo-${g.game}`)} data-testid={`open-solo-${g.game}`}>
+                  <span className="today-icon" aria-hidden="true">{VS_GAMES[g.game].icon}</span>
+                  <span className="today-name">{VS_GAMES[g.game].name}</span>
+                  <small>{g[me]?.finished
+                    ? `+${g[me]!.points} ✓${g[partner]?.finished ? (g[me]!.score! > g[partner]!.score! ? ' · you beat them 🏅' : g[me]!.score! < g[partner]!.score! ? ` · ${partner} won` : ' · a tie') : ''}`
+                    : g[partner] ? `${partner} has played. Beat it!` : 'up to +5'}</small>
+                </button>
+              ))}
+            </div>
+            <p className="today-sub">You two <small>{dailyPays}</small></p>
+          </>
+        )}
         <div className="today-grid">
           {dailyOn(today, 'prove') && (
             <button className="today-btn" onClick={() => open('prove')} data-testid="open-prove">
@@ -557,6 +660,13 @@ export function Game({ backend, onLeave }: { backend: Backend; onLeave(): void }
               <span className="today-icon" aria-hidden="true">✏️</span>
               <span className="today-name">Doodle Day</span>
               <small className="clamp">{doodleLine}</small>
+            </button>
+          )}
+          {dailyOn(today, 'ttl') && (
+            <button className="today-btn" onClick={() => open('ttl')} data-testid="open-ttl">
+              <span className="today-icon" aria-hidden="true">🤥</span>
+              <span className="today-name">Two Truths &amp; a Lie</span>
+              <small>{ttlLine}</small>
             </button>
           )}
           <button className="today-btn" onClick={hands.openScreen} data-testid="open-hands">
@@ -596,6 +706,12 @@ export function Game({ backend, onLeave }: { backend: Backend; onLeave(): void }
                           : e.kind === 'doodle' ? <span>✏️ {e.player === me ? 'You' : e.player} Doodle Day <em>+{e.points}</em></span>
                           : e.kind === 'draw' ? <span>🎨 {e.player === me ? 'You' : e.player} Draw &amp; Guess <em>+{e.points}</em></span>
                           : e.kind === 'sync' ? <span>🥁 {e.player === me ? 'You' : e.player} In Sync <em>+{e.points}</em></span>
+                          : e.kind === 'ttl' ? <span>🤥 {e.player === me ? 'You' : e.player} Two Truths &amp; a Lie <em>+{e.points}</em></span>
+                          : e.kind === 'story' ? <span>📖 {e.player === me ? 'You' : e.player} Our Story <em>+{e.points}</em></span>
+                          : e.kind === 'daily' ? <span>📅 {e.player === me ? 'You' : e.player} {DID[e.note ?? ''] ?? 'did today’s daily'} <em>+{e.points}</em></span>
+                          : e.kind === 'solo' ? <span>{e.note && e.note in VS_GAMES ? VS_GAMES[e.note as keyof typeof VS_GAMES].icon : '🕹️'} {e.player === me ? 'You' : e.player} played {gameName(e.note)} <em>+{e.points}</em></span>
+                          : e.kind === 'solo_win' ? <span>🏅 {e.player === me ? 'You' : e.player} had the better {gameName(e.note)} <em>+{e.points}</em></span>
+                          : e.kind === 'comeback' ? <span>🔥 {e.player === me ? 'Your' : `${e.player}’s`} comeback missu <em>+{e.points}</em></span>
                             : <span>{e.player === me ? 'You' : e.player} {'♥'.repeat(e.charge ?? 1)}{e.rally_bonus > 0 && <em> +{e.rally_bonus} rally</em>}{reasonOf(e.reason) && <em className="feed-why"> · {reasonOf(e.reason)!.icon} {reasonOf(e.reason)!.label}</em>}</span>}
                 <time>{ago(now - Date.parse(e.created_at))}</time>
               </li>
@@ -605,7 +721,7 @@ export function Game({ backend, onLeave }: { backend: Backend; onLeave(): void }
       </section>
 
       <footer className="foot">
-        <p>Hold to charge (up to 3), then tap why. Answer a miss within 5 min for a rally bonus. Send at the same moment for a Same Brain. Hearts refill every 30 min. One daily game (Prove It, This or That, Heart to Heart, Agak Agak or Doodle Day) each day; the first versus win each day is +5; hold hands for up to 5 a day. Seasons end Sunday midnight.</p>
+        <p>Hold to charge (up to 3), then tap why. Answer a miss within 5 min for a rally bonus. Send at the same moment for a Same Brain. Hearts refill every 30 min. Two solo games a day, up to +5 each, whoever’s around. The daily game pays +1 for your part and more once you’ve both done it. The first versus win each day is +5; hold hands for up to 5 a day. 5 or more behind? Comeback missu, once a day. Seasons end Sunday midnight.</p>
         {backend.refillHearts && <button className="link" onClick={() => { backend.refillHearts!(); refreshStatus() }}>refill my hearts (demo)</button>}
       </footer>
       </>}

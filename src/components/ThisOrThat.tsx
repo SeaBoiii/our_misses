@@ -114,7 +114,7 @@ export function ThisOrThat({ backend, me, partner, refresh, onBack, onChange, to
             ))}
           </div>
           {mine !== null && <button className="link" onClick={() => setMine(null)}>change my pick</button>}
-          <p className="muted small">A right guess is +2 misses, and picking the same thing is +1 each. You’ll see both once you’ve each answered.</p>
+          <p className="muted small">A right guess is +2 misses, and picking the same thing is +1 each. You’ll see both once you’ve each answered, and you get +1 for answering either way.</p>
           {theirEntry && <p className="muted small center-text">{partner} has already answered.</p>}
         </div>
       ) : today!.revealed ? (

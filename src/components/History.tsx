@@ -1,5 +1,6 @@
+import { storyOpener } from '../game/batch3'
 import { reasonOf } from '../game/more'
-import type { History as HistoryData, Player, ReasonCount } from '../game/rules'
+import type { History as HistoryData, Player, ReasonCount, StoryRecord } from '../game/rules'
 import { weekLabel } from '../lib/format'
 
 /** Each of your top 3 reasons, all time. */
@@ -37,7 +38,32 @@ function verdict(r: HistoryData['rows'][number], me: Player) {
   return `🏆 ${who(r.winner)} missed more`
 }
 
-export function History({ data, me, reasons = [], onBack }: { data: HistoryData; me: Player; reasons?: ReasonCount[]; onBack(): void }) {
+/** Our Story: every story you've written together, newest first. */
+function Stories({ stories }: { stories: StoryRecord[] }) {
+  if (stories.length === 0) return null
+  return (
+    <div className="card stories" data-testid="stories">
+      <h3>📖 Our stories</h3>
+      {stories.map((s) => (
+        <article key={s.id} className="story-kept">
+          <time>{weekLabel(s.day)}</time>
+          <p>
+            <span className="opener">{storyOpener(s.seed)}</span>{' '}
+            {s.lines.filter((l) => l.line).map((l) => <span key={l.n} className={l.player === 'Aleem' ? 'a' : 'n'}>{l.line} </span>)}
+          </p>
+        </article>
+      ))}
+    </div>
+  )
+}
+
+export function History({ data, me, reasons = [], stories = [], onBack }: {
+  data: HistoryData
+  me: Player
+  reasons?: ReasonCount[]
+  stories?: StoryRecord[]
+  onBack(): void
+}) {
   const { rows, trophies, allTime, streak } = data
   const finished = rows.filter((r) => !r.current).length
   return (
@@ -67,6 +93,7 @@ export function History({ data, me, reasons = [], onBack }: { data: HistoryData;
       </div>
 
       <WhyBoard reasons={reasons} me={me} />
+      <Stories stories={stories} />
 
       {rows.length === 0 ? (
         <p className="muted center-text">No seasons yet. Go miss someone.</p>
@@ -106,6 +133,11 @@ export function History({ data, me, reasons = [], onBack }: { data: HistoryData;
                   {r.draw > 0 && <li>🎨 Draw &amp; Guess +{r.draw}</li>}
                   {r.sync > 0 && <li>🥁 In Sync +{r.sync}</li>}
                   {r.best_golf > 0 && <li>⛳ best round {r.best_golf} strokes</li>}
+                  {r.ttl > 0 && <li>🤥 Two Truths &amp; a Lie +{r.ttl}</li>}
+                  {r.story > 0 && <li>📖 Our Story +{r.story}</li>}
+                  {r.best_tower > 0 && <li>🍞 toast tower {r.best_tower} high</li>}
+                  {r.aleem_solo + r.nurul_solo > 0 && <li>🕹️ solo {r.aleem_solo}–{r.nurul_solo}</li>}
+                  {r.aleem_comeback + r.nurul_comeback > 0 && <li>🔥 comebacks +{r.aleem_comeback} vs +{r.nurul_comeback}</li>}
                 </ul>
               </li>
             )
