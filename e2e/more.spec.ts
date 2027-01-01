@@ -123,10 +123,10 @@ test('Chapteh: serve, kick it back on time, and count the rally together', async
 test('Daily lineup: only today’s games, and a peek at tomorrow', async ({ page }) => {
   // 22 Nov 2026 is an Agak Agak day with Tug of war, Kopi Rush, Quick Draw and Cannot Say!.
   await start(page, '?quiet&lineupday=2026-11-22')
-  await expect(page.getByTestId('open-agak')).toBeVisible()
-  for (const g of ['prove', 'tot', 'hth', 'doodle', 'ttl']) await expect(page.getByTestId(`open-${g}`)).toHaveCount(0)
+  await expect(page.getByTestId('open-doodle')).toBeVisible()
+  for (const g of ['prove', 'tot', 'hth', 'agak', 'ttl']) await expect(page.getByTestId(`open-${g}`)).toHaveCount(0)
   await expect(page.getByTestId('today-games')).toHaveText(/Tug of war.*Kopi Rush.*Quick Draw.*Cannot Say!/)
-  await expect(page.getByTestId('teaser')).toHaveText('Tomorrow: ✏️ Doodle Day · 🧻 🎴 🚇 🥁')
+  await expect(page.getByTestId('teaser')).toHaveText('Tomorrow: 🤥 Two Truths & a Lie · 🧻 🎴 🚇 🥁')
   await page.getByTestId('open-duel').click()
   for (const g of ['tug', 'kopi', 'quick', 'cannot']) await expect(page.getByTestId(`vs-${g}`)).toBeVisible()
   for (const g of ['pour', 'quiz', 'mrt', 'sps', 'golf', 'chope', 'pairs', 'tower', 'chapteh', 'draw', 'sync', 'story']) await expect(page.getByTestId(`vs-${g}`)).toHaveCount(0)

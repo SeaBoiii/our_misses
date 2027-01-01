@@ -42,7 +42,7 @@ returns jsonb language sql immutable set search_path = ''
 as $$
   select jsonb_build_object(
     'day', p_day,
-    'daily', (array['hth', 'agak', 'doodle', 'ttl', 'tot', 'prove'])[(x.n % 6) + 1],
+    'daily', (array['agak', 'doodle', 'ttl', 'tot', 'prove', 'hth'])[(x.n % 6) + 1],
     'play', (array[
       '["tug", "kopi", "quick"]'::jsonb,
       '["chope", "pairs", "mrt"]'::jsonb,

@@ -111,15 +111,15 @@ try {
 
   // ---- The daily lineup: only today's games can be started ---------------------------
   const lineup = (await db.query('select public.our_misses_lineup() as r')).rows[0].r
-  assert.deepEqual(lineup.today, { day: '2026-11-22', daily: 'agak', play: ['tug', 'kopi', 'quick', 'cannot'], solo: ['kopi', 'pour'] })
-  assert.deepEqual(lineup.tomorrow, { day: '2026-11-23', daily: 'doodle', play: ['chope', 'pairs', 'mrt', 'sync'], solo: ['tower', 'quiz'] })
-  await fails('select public.our_misses_prove_start(3)', [], 'P0001') // an Agak Agak day
-  await fails(`select public.our_misses_doodle_submit('doodle-01', '[{"c":0,"w":2,"p":[1,2]}]')`, [], 'P0001')
+  assert.deepEqual(lineup.today, { day: '2026-11-22', daily: 'doodle', play: ['tug', 'kopi', 'quick', 'cannot'], solo: ['kopi', 'pour'] })
+  assert.deepEqual(lineup.tomorrow, { day: '2026-11-23', daily: 'ttl', play: ['chope', 'pairs', 'mrt', 'sync'], solo: ['tower', 'quiz'] })
+  await fails('select public.our_misses_prove_start(3)', [], 'P0001') // a Doodle Day
+  await fails("select public.our_misses_hth_answer('hth-01', 'hi')", [], 'P0001')
   await fails("select public.our_misses_duel_start('mrt')", [], 'P0001') // not in today's four
-  await at(T0 + 15 * 60_000) // Monday 00:05: a Doodle Day now
+  await at(T0 + 15 * 60_000) // Monday 00:05: Two Truths & a Lie now
   assert.equal((await db.query('select public.our_misses_agak_today() as r')).rows[0].r.today, null, 'No round is dealt on other days.')
   await fails("select public.our_misses_tot_answer('tot-1', 0, 0)", [], 'P0001')
-  await fails(`select public.our_misses_ttl_write('["a","b","c"]', 0)`, [], 'P0001')
+  await fails(`select public.our_misses_doodle_submit('doodle-01', '[{"c":0,"w":2,"p":[1,2]}]')`, [], 'P0001')
   await fails("select public.our_misses_duel_start('golf')", [], 'P0001')
   // Four cycles (6 daily, 11 versus days, 5 together, 4 solo days) line up again after 660 days. Never
   // yesterday's daily or together game, and at most one of yesterday's versus games.

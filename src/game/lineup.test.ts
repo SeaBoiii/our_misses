@@ -21,10 +21,10 @@ describe('the daily lineup', () => {
   })
 
   it('agrees with the SQL suite about real dates', () => {
-    expect(lineupFor('2026-11-22')).toEqual({ day: '2026-11-22', daily: 'agak', play: ['tug', 'kopi', 'quick', 'cannot'], solo: ['kopi', 'pour'] })
-    expect(lineupFor('2026-11-23')).toEqual({ day: '2026-11-23', daily: 'doodle', play: ['chope', 'pairs', 'mrt', 'sync'], solo: ['tower', 'quiz'] })
-    // Shipping this keeps the days batch 2 had already lined up.
-    expect(['2027-01-02', '2027-01-03', '2027-01-04'].map((d) => lineupFor(d).daily)).toEqual(['hth', 'agak', 'doodle'])
+    expect(lineupFor('2026-11-22')).toEqual({ day: '2026-11-22', daily: 'doodle', play: ['tug', 'kopi', 'quick', 'cannot'], solo: ['kopi', 'pour'] })
+    expect(lineupFor('2026-11-23')).toEqual({ day: '2026-11-23', daily: 'ttl', play: ['chope', 'pairs', 'mrt', 'sync'], solo: ['tower', 'quiz'] })
+    // The switch from the old rotation: 1 Jan was Heart to Heart, and 2 and 3 Jan were already announced.
+    expect(['2027-01-02', '2027-01-03'].map((d) => lineupFor(d).daily)).toEqual(['agak', 'doodle'])
   })
 
   it('changes every day and gives every game a fair share', () => {

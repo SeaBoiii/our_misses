@@ -1,7 +1,7 @@
 // The daily lineup: each Singapore day has one daily game, three versus games and one
-// together game, plus two solo games anyone can play alone. Each slot walks its own short cycle, so every game in a slot comes up equally
-// often and never two days running (the versus cycle was made once by a script; two days in a
-// row share at most one versus game).
+// together game, plus two solo games anyone can play alone. Each slot walks its own short
+// cycle, so every game in a slot comes up equally often and never two days running (the versus
+// cycle was made once by a script; two days in a row share at most one versus game).
 // Mirrors our_misses_private.lineup in the newest migration that has the lineup markers
 // (lineup.test.ts compares them).
 import type { SoloGame } from './solo'
@@ -20,7 +20,7 @@ export interface Lineup {
 export interface Lineups { today: Lineup; tomorrow: Lineup }
 
 /** One a day, in this order. */
-export const DAILY_CYCLE: DailyGame[] = ['hth', 'agak', 'doodle', 'ttl', 'tot', 'prove']
+export const DAILY_CYCLE: DailyGame[] = ['agak', 'doodle', 'ttl', 'tot', 'prove', 'hth']
 /** Three a day, on their own cycle: every game equally often, consecutive days sharing at most one. */
 export const VERSUS_CYCLE: VsGame[][] = [
   ['tug', 'kopi', 'quick'],
